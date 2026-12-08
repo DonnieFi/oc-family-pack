@@ -85,6 +85,10 @@ export type MemberConfig = {
   role: MemberRole;
   /** Discord sender id. Stays in config; never copied onto the week payload. This version delivers through it. */
   discordId?: string;
+  /** Home Assistant user id for authenticated HA Assist turns. Stays in config; never copied onto the week payload. */
+  haUserId?: string;
+  /** Voice speaker-ID label (e.g. from ReDimNet) for puck turns. Stays in config; never copied onto the week payload. */
+  speakerId?: string;
   /** How this person gets event reminders. Omitted means off. A chat change overrides it. */
   reminders?: ReminderMode;
   /** Normalized at parse. Stays in config; never copied onto the week payload. */

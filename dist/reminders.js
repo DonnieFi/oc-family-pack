@@ -199,7 +199,7 @@ export async function setReminderMode(store, members, requester, member, mode, d
     await store.appendReminderMode(target.id, mode);
     return { ok: true, text: MODE_LINE[mode](target.displayName) };
 }
-/** Facts the tool context carries. A direct-operator HTTP call has no Discord sender. */
+/** Facts the tool context carries. A direct-operator HTTP call has no Discord or voice sender. */
 export function reminderRequester(members, facts) {
     if (facts.directOperator)
         return { from: "tool", senderIsOwner: facts.senderIsOwner === true };

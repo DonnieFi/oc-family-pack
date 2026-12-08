@@ -220,8 +220,11 @@ export async function setReminderMode(
   return { ok: true, text: MODE_LINE[mode](target.displayName) };
 }
 
-/** Facts the tool context carries. A direct-operator HTTP call has no Discord sender. */
-export function reminderRequester(members: readonly MemberConfig[], facts: { channel?: string | undefined; senderId?: string | undefined; senderIsOwner?: boolean | undefined; directOperator?: boolean }): Requester {
+/** Facts the tool context carries. A direct-operator HTTP call has no Discord or voice sender. */
+export function reminderRequester(
+  members: readonly MemberConfig[],
+  facts: { channel?: string | undefined; sessionKey?: string | undefined; senderId?: string | undefined; senderIsOwner?: boolean | undefined; directOperator?: boolean },
+): Requester {
   if (facts.directOperator) return { from: "tool", senderIsOwner: facts.senderIsOwner === true };
   return requesterFromFacts(members, facts);
 }
@@ -236,7 +239,7 @@ export const SetReminderModeSchema = Type.Object(
   { additionalProperties: false },
 );
 
-type ToolFacts = { channel?: string | undefined; senderId?: string | undefined; senderIsOwner?: boolean | undefined; directOperator?: boolean };
+type ToolFacts = { channel?: string | undefined; sessionKey?: string | undefined; senderId?: string | undefined; senderIsOwner?: boolean | undefined; directOperator?: boolean };
 
 /** The agent's set_reminder_mode tool. The host checks the schema; this checks who is asking. */
 export function reminderTool(config: Config, store: () => Store | undefined, facts: ToolFacts) {

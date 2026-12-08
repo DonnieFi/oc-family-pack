@@ -430,6 +430,18 @@
               "maxLength": 20,
               "pattern": "^\\d{17,20}$"
             },
+            "haUserId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+            },
+            "speakerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+            },
             "reminders": {
               "anyOf": [
                 {
@@ -689,9 +701,9 @@
     "additionalProperties": false
   },
   "controlUi": {
-    "entry": "dist/control-ui/1593544e6ad0b567f2a1a509f7864a4417875621e2198cbba557aed5eb3e2371/index.js",
+    "entry": "dist/control-ui/cb7d8602ced7224a46b11262124e2f0b6f8990c5eae59015724d4bb424a4bb37/index.js",
     "styles": [
-      "dist/control-ui/1593544e6ad0b567f2a1a509f7864a4417875621e2198cbba557aed5eb3e2371/index.css"
+      "dist/control-ui/cb7d8602ced7224a46b11262124e2f0b6f8990c5eae59015724d4bb424a4bb37/index.css"
     ]
   },
   "contracts": {

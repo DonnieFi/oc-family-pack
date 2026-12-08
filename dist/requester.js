@@ -1,8 +1,26 @@
+const HA_VOICE_SESSION = /^agent:[^:]+:openclaw-home-assistant:[a-f0-9]{64}$/;
 export function requesterFromFacts(members, facts) {
-    if (facts.channel?.trim().toLowerCase() === "discord") {
+    const channel = facts.channel?.trim().toLowerCase() || undefined;
+    if (channel === "discord") {
         const senderId = facts.senderId;
         const member = senderId === undefined ? undefined : members.find((entry) => entry.discordId === senderId);
         return member ? { from: "discord", member } : { from: "discord" };
+    }
+    const isHomeAssistantVoice = channel === "openclaw-home-assistant" || (channel === undefined && HA_VOICE_SESSION.test(facts.sessionKey ?? ""));
+    if (isHomeAssistantVoice) {
+        const senderId = facts.senderId?.trim();
+        let member;
+        if (senderId?.startsWith("ha_user:")) {
+            const id = senderId.slice("ha_user:".length);
+            if (id)
+                member = members.find((entry) => entry.haUserId === id);
+        }
+        else if (senderId?.startsWith("speaker:")) {
+            const id = senderId.slice("speaker:".length).toLowerCase();
+            if (id)
+                member = members.find((entry) => entry.speakerId?.toLowerCase() === id);
+        }
+        return member ? { from: "voice", member } : { from: "voice" };
     }
     return { from: "tool", senderIsOwner: facts.senderIsOwner === true };
 }
@@ -59,6 +77,6 @@ export function resolveRequester(members, context) {
     }
     if (context.source !== "tool")
         return { from: "other" };
-    const { messageChannel, requesterSenderId, senderIsOwner } = context.tool;
-    return requesterFromFacts(members, { channel: messageChannel, senderId: requesterSenderId, senderIsOwner });
+    const { messageChannel, sessionKey, requesterSenderId, senderIsOwner } = context.tool;
+    return requesterFromFacts(members, { channel: messageChannel, sessionKey, senderId: requesterSenderId, senderIsOwner });
 }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { DeliveryOutcome, DeliveryTarget, DiscordMessage } from "./discord-delivery.ts";
 import { parseConfig } from "./config.ts";
-import { reminderTick, setReminderMode } from "./reminders.ts";
+import { reminderRequester, reminderTick, reminderTool, setReminderMode } from "./reminders.ts";
 import type { ReadEvent } from "./schedule.ts";
 import type { FamilyStore } from "./store.ts";
 import type { Config } from "./types.ts";
@@ -226,4 +226,29 @@ test("a legacy email-login member keeps the reminder rows saved under that id", 
   rigged.deps.config = config;
   await reminderTick(rigged.deps, at("2026-10-14", 9.75));
   assert.deepEqual(rigged.calls, []);
+});
+
+test("Home Assistant voice callers cannot change reminder delivery even with senderIsOwner or stripped messageChannel", async () => {
+  const store = await freshStore();
+  const config = parseConfig({
+    timezone: TZ,
+    members: [
+      { id: "alex", name: "Alex", role: "parent", discordId: "111111111111111111", haUserId: "ha-alex-1", speakerId: "alex", reminders: "off" },
+      { id: "riley", name: "Riley", role: "kid", discordId: "222222222222222222", haUserId: "ha-riley-2", speakerId: "riley", reminders: "off" },
+    ],
+  });
+  const haSessionKey = "agent:family:openclaw-home-assistant:" + "c".repeat(64);
+  for (const facts of [
+    { channel: "openclaw-home-assistant", senderId: "ha_user:ha-alex-1", senderIsOwner: true },
+    { channel: undefined, sessionKey: haSessionKey, senderId: "ha_user:ha-alex-1", senderIsOwner: true },
+    { channel: "   ", sessionKey: haSessionKey, senderId: "speaker:riley", senderIsOwner: true },
+  ]) {
+    assert.equal(reminderRequester(config.members, facts).from, "voice");
+    const tool = reminderTool(config, () => store, facts);
+    const out = await tool.execute("call", { member: "alex", mode: "dm" });
+    assert.equal(out.details.status, "refused");
+    const selfOut = await tool.execute("call", { member: "me", mode: "dm" });
+    assert.equal(selfOut.details.status, "refused");
+  }
+  assert.deepEqual(await store.reminderModes(), {});
 });

@@ -45,7 +45,7 @@ function rawRoster(raw: unknown): { members: unknown[]; calendars: unknown[] } {
   };
 }
 
-const EDIT_KEYS = ["id", "create", "displayName", "login", "gatewayProfileId", "email", "phone", "discordId", "aliases", "lobsterPreferences", "role", "color", "reminders", "devices"] as const;
+const EDIT_KEYS = ["id", "create", "displayName", "login", "gatewayProfileId", "email", "phone", "discordId", "haUserId", "speakerId", "aliases", "lobsterPreferences", "role", "color", "reminders", "devices"] as const;
 
 function parseEdits(value: unknown): DirectoryEdit[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -64,7 +64,7 @@ function parseEdits(value: unknown): DirectoryEdit[] | undefined {
       if (typeof entry.displayName !== "string" || entry.displayName.trim() === "") return undefined;
       edit.displayName = entry.displayName;
     }
-    for (const key of ["login", "gatewayProfileId", "email", "phone", "discordId", "role", "color", "reminders"] as const) {
+    for (const key of ["login", "gatewayProfileId", "email", "phone", "discordId", "haUserId", "speakerId", "role", "color", "reminders"] as const) {
       if (!(key in entry)) continue;
       const field = entry[key];
       if (field !== null && typeof field !== "string") return undefined;

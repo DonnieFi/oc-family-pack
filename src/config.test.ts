@@ -368,3 +368,38 @@ test("showSchool accepts booleans and rejects non-booleans", () => {
   assert.equal(parseConfig({ showSchool: true }).showSchool, true);
   assert.throws(() => parseConfig({ showSchool: "no" }), /showSchool.*must be true or false/);
 });
+
+test("haUserId and speakerId validate shape and enforce uniqueness", () => {
+  const parsed = parseConfig({
+    members: [
+      { id: "alex", name: "Alex", role: "parent", haUserId: " ha-alex_01.a ", speakerId: " Alex_Voice " },
+      { id: "riley", name: "Riley", role: "kid", haUserId: "ha-riley-02", speakerId: "riley" },
+    ],
+  });
+  assert.equal(parsed.members[0]?.haUserId, "ha-alex_01.a");
+  assert.equal(parsed.members[0]?.speakerId, "Alex_Voice");
+  for (const bad of ["", "   ", "-leading-dash", "has space", "bad:colon", "a".repeat(65)]) {
+    assert.throws(() => parseConfig({ members: [{ name: "Alex", haUserId: bad }] }), /Home Assistant user id|non-empty string/, JSON.stringify(bad));
+    assert.throws(() => parseConfig({ members: [{ name: "Alex", speakerId: bad }] }), /voice speaker id|non-empty string/, JSON.stringify(bad));
+  }
+  assert.throws(
+    () =>
+      parseConfig({
+        members: [
+          { name: "Alex", haUserId: "same-ha-id" },
+          { name: "Sam", haUserId: "same-ha-id" },
+        ],
+      }),
+    /same Home Assistant user/,
+  );
+  assert.throws(
+    () =>
+      parseConfig({
+        members: [
+          { name: "Alex", speakerId: "Alex" },
+          { name: "Sam", speakerId: "alex" },
+        ],
+      }),
+    /same voice speaker id/,
+  );
+});

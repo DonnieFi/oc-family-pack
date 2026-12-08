@@ -167,6 +167,10 @@ export function planDirectoryEdit(rawMembers, edits, calendars = []) {
             applyOptional(next, "phone", edit.phone);
         if (edit.discordId !== undefined)
             applyOptional(next, "discordId", edit.discordId);
+        if (edit.haUserId !== undefined)
+            applyOptional(next, "haUserId", edit.haUserId);
+        if (edit.speakerId !== undefined)
+            applyOptional(next, "speakerId", edit.speakerId);
         if (edit.devices !== undefined)
             next.devices = edit.devices;
         if (JSON.stringify(next) !== JSON.stringify(current))
@@ -195,6 +199,8 @@ export function directoryMembers(members) {
         ...(member.email !== undefined ? { email: member.email } : {}),
         ...(member.phone !== undefined ? { phone: member.phone } : {}),
         ...(member.discordId !== undefined ? { discordId: member.discordId } : {}),
+        ...(member.haUserId !== undefined ? { haUserId: member.haUserId } : {}),
+        ...(member.speakerId !== undefined ? { speakerId: member.speakerId } : {}),
         reminders: member.reminders ?? "off",
         devices: member.devices.map((device) => ({
             id: device.id,

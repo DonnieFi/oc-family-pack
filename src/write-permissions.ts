@@ -45,6 +45,8 @@ function writer(requester: Requester): { role: MemberRole; profileId?: string } 
   switch (requester.from) {
     case "discord":
       return requester.member ? { role: requester.member.role, profileId: requester.member.id } : { role: "guest" };
+    case "voice":
+      return { role: "guest" };
     case "tool":
       return { role: "kid" };
     case "page":

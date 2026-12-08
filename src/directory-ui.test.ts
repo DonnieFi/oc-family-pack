@@ -289,3 +289,40 @@ test("People profile picker suggests a unique match without auto-linking and gui
   assert.ok(select);
   assert.equal(select.querySelector("option[selected]")?.getAttribute("value"), "");
 });
+
+test("People exposes optional Home Assistant user id and voice speaker id under Sign-in & linked accounts", async () => {
+  const page = mount(true, async (method) => {
+    if (method === DIRECTORY_METHOD) {
+      return {
+        demo: false,
+        members: [{ ...RILEY, haUserId: "ha-riley-1", speakerId: "riley" }],
+      };
+    }
+    if (method === "system-presence") return [];
+    if (method === DIRECTORY_PREVIEW_METHOD) return { ok: true, changed: true, patch: "{}" };
+    throw new Error(method);
+  });
+  await flush();
+  page.container.querySelector<HTMLButtonElement>(".ocfp-person")?.click();
+  const signInSection = [...page.container.querySelectorAll(".ocfp-people-group")].find((section) => section.querySelector("h3")?.textContent === "Sign-in & linked accounts");
+  assert.ok(signInSection);
+  const haInput = signInSection.querySelector<HTMLInputElement>('input[aria-label="Home Assistant user id"]');
+  const speakerInput = signInSection.querySelector<HTMLInputElement>('input[aria-label="Voice speaker id"]');
+  assert.ok(haInput);
+  assert.ok(speakerInput);
+  assert.equal(haInput.value, "ha-riley-1");
+  assert.equal(speakerInput.value, "riley");
+
+  haInput.value = "  ha-riley-2  ";
+  haInput.dispatchEvent(new page.document.defaultView!.Event("input"));
+  speakerInput.value = "   ";
+  speakerInput.dispatchEvent(new page.document.defaultView!.Event("input"));
+  const preview = [...page.container.querySelectorAll("button")].find((button) => button.textContent === "Preview patch");
+  preview?.click();
+  await flush();
+  const sent = page.calls.find((call) => call[0] === DIRECTORY_PREVIEW_METHOD)?.[1] as {
+    edits: { haUserId?: string | null; speakerId?: string | null }[];
+  };
+  assert.equal(sent.edits[0]?.haUserId, "ha-riley-2");
+  assert.equal(sent.edits[0]?.speakerId, null);
+});

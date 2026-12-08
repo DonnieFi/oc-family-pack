@@ -16,6 +16,8 @@ const CLOCK = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 const CSS_COLOR = /^(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla|oklch|oklab)\([0-9.,%\s/-]+\)|[a-zA-Z]+)$/;
 /** Discord user ids are snowflakes. A mention like `<@…>` is not an id. */
 export const DISCORD_ID = /^\d{17,20}$/;
+/** Home Assistant user ids and voice speaker labels carried by the Home Assistant bridge. */
+export const VOICE_CALLER_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 /** A channel key is a short name the operator picks; it is what delivery rows store instead of the Discord id. */
 const CHANNEL_KEY = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const MAX_CHANNELS = 20;
@@ -93,6 +95,8 @@ export const ConfigSchema = Type.Object(
             role: Type.Optional(Type.Union(ROLES.map((role) => Type.Literal(role)))),
             color: Type.Optional(Type.String({ maxLength: 100, pattern: CSS_COLOR.source })),
             discordId: Type.Optional(Type.String({ minLength: 17, maxLength: 20, pattern: DISCORD_ID.source })),
+            haUserId: Type.Optional(Type.String({ minLength: 1, maxLength: 64, pattern: VOICE_CALLER_ID.source })),
+            speakerId: Type.Optional(Type.String({ minLength: 1, maxLength: 64, pattern: VOICE_CALLER_ID.source })),
             reminders: Type.Optional(Type.Union(REMINDER_MODES.map((mode) => Type.Literal(mode)))),
             devices: Type.Optional(
               Type.Array(
@@ -438,6 +442,12 @@ function member(value: unknown, index: number): MemberConfig {
   if (value.discordId !== undefined) {
     parsed.discordId = discordId(value.discordId, `${field}.discordId`);
   }
+  if (value.haUserId !== undefined) {
+    parsed.haUserId = voiceCallerId(value.haUserId, `${field}.haUserId`, "a Home Assistant user id");
+  }
+  if (value.speakerId !== undefined) {
+    parsed.speakerId = voiceCallerId(value.speakerId, `${field}.speakerId`, "a voice speaker id");
+  }
   parsed.reminders =
     value.reminders === undefined
       ? "off"
@@ -650,6 +660,14 @@ function discordId(value: unknown, field: string): string {
   return id;
 }
 
+function voiceCallerId(value: unknown, field: string, label: string): string {
+  const id = text(value, field);
+  if (!VOICE_CALLER_ID.test(id)) {
+    throw new ConfigError(field, `must be ${label}`);
+  }
+  return id;
+}
+
 /** Discord channels by key. A key, never the id, is what config fields and delivery rows name. */
 function channels(value: unknown): Record<string, string> | undefined {
   if (value === undefined) return undefined;
@@ -810,6 +828,8 @@ export function parseConfig(raw: unknown): Config {
   clash(members, (entry) => entry.profileId, (a, b) => `${a} and ${b} have the same Control UI login. Each login can belong to only one person.`);
   // Discord identity is this id matched to the sender, so two members cannot share one.
   clash(members, (entry) => entry.discordId, (a, b) => `${a} and ${b} have the same Discord account. Each Discord account can belong to only one person.`);
+  clash(members, (entry) => entry.haUserId, (a, b) => `${a} and ${b} have the same Home Assistant user. Each Home Assistant user can belong to only one person.`);
+  clash(members, (entry) => entry.speakerId?.toLowerCase(), (a, b) => `${a} and ${b} have the same voice speaker id. Each speaker id can belong to only one person.`);
   clash(members, (entry) => entry.id, (a, b, id) => `Two people would share the ID ${id} (${a} and ${b}). Give one of them its own id.`);
   clash(members, (entry) => entry.gatewayProfileId, (a, b) => `${a} and ${b} have the same Gateway profile. Each profile can belong to only one person.`);
   checkIdentityNames(members);

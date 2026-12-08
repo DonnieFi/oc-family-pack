@@ -82,6 +82,8 @@ export function requesterTag(requester: Requester): string {
   switch (requester.from) {
     case "discord":
       return requester.member ? `discord:${requester.member.id}` : "discord:unmatched";
+    case "voice":
+      return requester.member ? `voice:${requester.member.id}` : "voice:unmatched";
     case "tool":
       // Off Discord the owner flag names no person, and the hook can't see it on tools.invoke.
       return "tool";

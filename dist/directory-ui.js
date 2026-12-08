@@ -60,6 +60,8 @@ export function editFrom(member) {
         email: member.email ?? null,
         phone: member.phone ?? null,
         discordId: member.discordId ?? null,
+        haUserId: member.haUserId ?? null,
+        speakerId: member.speakerId ?? null,
         devices: member.devices.map((device) => ({
             ...(device.id !== "" ? { id: device.id } : {}),
             label: device.label,
@@ -297,13 +299,27 @@ export function mountPeoplePage(container, initial) {
                 else
                     member.discordId = value;
                 edited.add(selected);
+            }), field("Home Assistant user id", member.haUserId ?? "", (value) => {
+                const trimmed = value.trim();
+                if (trimmed === "")
+                    delete member.haUserId;
+                else
+                    member.haUserId = trimmed;
+                edited.add(selected);
+            }), field("Voice speaker id", member.speakerId ?? "", (value) => {
+                const trimmed = value.trim();
+                if (trimmed === "")
+                    delete member.speakerId;
+                else
+                    member.speakerId = trimmed;
+                edited.add(selected);
             }));
             const identity = h("section", { class: "ocfp-people-group" }, h("h3", {}, "Identity & role"));
-            const signIn = h("section", { class: "ocfp-people-group" }, h("h3", {}, "Sign-in & linked accounts"), h("p", { class: "ocfp-people-note" }, "Changing your login also requires updating the proxy allowlist. Link Discord with users.linkChannelIdentity."));
+            const signIn = h("section", { class: "ocfp-people-group" }, h("h3", {}, "Sign-in & linked accounts"), h("p", { class: "ocfp-people-note" }, "Changing your login also requires updating the proxy allowlist. Link Discord with users.linkChannelIdentity. Home Assistant user id and voice speaker id are optional and only match schedule reads on voice turns."));
             const contact = h("section", { class: "ocfp-people-group" }, h("h3", {}, "Contact card"), h("p", { class: "ocfp-people-note" }, delivery));
             for (const label of [...form.querySelectorAll("label.ocfp-field")]) {
                 const key = label.querySelector("input, select")?.getAttribute("aria-label");
-                (key === "Email" || key === "Phone" ? contact : key === "Login" || key === "Discord id" || key === "Reminders" ? signIn : identity).append(label);
+                (key === "Email" || key === "Phone" ? contact : key === "Login" || key === "Discord id" || key === "Home Assistant user id" || key === "Voice speaker id" || key === "Reminders" ? signIn : identity).append(label);
             }
             signIn.append(chooseProfile, profilePicker, profileStatus);
             const chosen = applyLobsterChoices(member.lobsterPreferences);

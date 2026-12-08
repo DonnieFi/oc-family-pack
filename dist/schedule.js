@@ -15,10 +15,10 @@ export const ME_UNKNOWN = "I can't tell who 'me' is here. Name the person.";
 export const NOTHING_ON = "Nothing on the calendar.";
 export const NO_MATCH = "No match on the calendars you can see.";
 const GUEST = { kind: "person", username: undefined };
-/** Who is reading. A Discord sender is the roster person with that exact discordId or a guest; the owner flag counts only off Discord. */
+/** Who is reading. Discord and Home Assistant voice senders resolve to their explicit roster match or a guest; the owner flag counts only off those channels. */
 export function scheduleCaller(members, context) {
     const requester = resolveRequester(members, context);
-    if (requester.from === "discord" && requester.member) {
+    if ((requester.from === "discord" || requester.from === "voice") && requester.member) {
         return { viewer: { kind: "member", id: requester.member.id }, me: requester.member.id };
     }
     return { viewer: requester.from === "tool" && requester.senderIsOwner ? { kind: "owner" } : GUEST };

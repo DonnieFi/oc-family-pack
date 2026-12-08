@@ -17,6 +17,8 @@ export type DirectoryEdit = {
   email?: string | null;
   phone?: string | null;
   discordId?: string | null;
+  haUserId?: string | null;
+  speakerId?: string | null;
   aliases?: string[];
   lobsterPreferences?: string[];
   role?: MemberRole;
@@ -48,6 +50,8 @@ export type DirectoryMember = {
   email?: string;
   phone?: string;
   discordId?: string;
+  haUserId?: string;
+  speakerId?: string;
   reminders: ReminderMode;
   devices: DirectoryDevice[];
 };
@@ -199,6 +203,8 @@ export function planDirectoryEdit(
     if (edit.email !== undefined) applyOptional(next, "email", edit.email);
     if (edit.phone !== undefined) applyOptional(next, "phone", edit.phone);
     if (edit.discordId !== undefined) applyOptional(next, "discordId", edit.discordId);
+    if (edit.haUserId !== undefined) applyOptional(next, "haUserId", edit.haUserId);
+    if (edit.speakerId !== undefined) applyOptional(next, "speakerId", edit.speakerId);
     if (edit.devices !== undefined) next.devices = edit.devices;
     if (JSON.stringify(next) !== JSON.stringify(current)) changed = true;
     working[index] = next;
@@ -225,6 +231,8 @@ export function directoryMembers(members: readonly MemberConfig[]): DirectoryMem
     ...(member.email !== undefined ? { email: member.email } : {}),
     ...(member.phone !== undefined ? { phone: member.phone } : {}),
     ...(member.discordId !== undefined ? { discordId: member.discordId } : {}),
+    ...(member.haUserId !== undefined ? { haUserId: member.haUserId } : {}),
+    ...(member.speakerId !== undefined ? { speakerId: member.speakerId } : {}),
     reminders: member.reminders ?? "off",
     devices: member.devices.map((device) => ({
       id: device.id,

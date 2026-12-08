@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { contactAuthority, familyContact } from "./contact.ts";
 import { parseConfig } from "./config.ts";
-import { planDirectoryEdit, planMaterialize } from "./directory.ts";
+import { directoryMembers, planDirectoryEdit, planMaterialize } from "./directory.ts";
 import { applyLobsterChoices } from "./lobsters.ts";
 import { directoryMethod, directoryPreviewMethod } from "./directory-method.ts";
 import { PATCH_INTRO, planSetup } from "./setup.ts";
@@ -506,4 +506,49 @@ test("a kid's saved lobster choices apply to Lobsterdex artwork", () => {
   assert.deepEqual(applied.map((lobster) => lobster.id), ["balloon", "bee"]);
   assert.deepEqual(applied.map((lobster) => lobster.name), ["Squeaky", "Buzz"]);
   assert.equal(applied[0]?.shell, "#ff5c8a");
+});
+
+test("haUserId and speakerId survive unrelated directory edits, can be set or cleared, and stay off family_contact", async () => {
+  const original = [
+    { id: "alex", name: "Alex", role: "parent", haUserId: "ha-alex-1", speakerId: "alex" },
+    { id: "riley", name: "Riley", role: "kid" },
+  ];
+  const kept = planDirectoryEdit(original, [{ id: "alex", displayName: "Alex Updated" }]);
+  assert.equal(kept.ok, true);
+  if (!kept.ok) return;
+  assert.equal((kept.members[0] as { haUserId?: string }).haUserId, "ha-alex-1");
+  assert.equal((kept.members[0] as { speakerId?: string }).speakerId, "alex");
+
+  const raw = { members: kept.members };
+  const config = parseConfig(raw);
+  const listed = directoryMembers(config.members);
+  assert.equal(listed[0]?.haUserId, "ha-alex-1");
+  assert.equal(listed[0]?.speakerId, "alex");
+  const contact = await familyContact(config, { senderIsOwner: true }).execute("call", { id: "alex" });
+  assert.equal(JSON.stringify(contact).includes("ha-alex-1"), false);
+  assert.equal(JSON.stringify(contact).includes("speakerId"), false);
+
+  const seen: unknown[] = [];
+  await directoryPreviewMethod(() => config, () => raw)({
+    client: { usesSharedGatewayAuth: true } as never,
+    params: {
+      op: "edit",
+      edits: [
+        { id: "riley", haUserId: "ha-riley-2", speakerId: "riley" },
+        { id: "alex", haUserId: null, speakerId: null },
+      ],
+    },
+    respond: (_ok: boolean, payload?: unknown) => seen.push(payload),
+  });
+  const reply = seen[0] as { ok: boolean; changed?: boolean; patch?: string };
+  assert.equal(reply.ok, true);
+  assert.equal(reply.changed, true);
+  const patched = JSON.parse(reply.patch ?? "{}") as {
+    plugins: { entries: { "oc-family-pack": { config: { members: { id: string; haUserId?: string; speakerId?: string }[] } } } };
+  };
+  const updated = patched.plugins.entries["oc-family-pack"].config.members;
+  assert.equal("haUserId" in updated[0]!, false);
+  assert.equal("speakerId" in updated[0]!, false);
+  assert.equal(updated[1]?.haUserId, "ha-riley-2");
+  assert.equal(updated[1]?.speakerId, "riley");
 });

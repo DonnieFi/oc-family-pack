@@ -192,9 +192,10 @@ const plugin = defineFeaturePlugin({
     };
     registerCalendarWrite(writeApi, { config, runGog: execGog(), grant: familyGrant, log: () => store });
     api.registerTool(
-      (ctx: { messageChannel?: string; requesterSenderId?: string; senderIsOwner?: boolean; conversationReadOrigin?: string }) =>
+      (ctx: { messageChannel?: string; sessionKey?: string; requesterSenderId?: string; senderIsOwner?: boolean; conversationReadOrigin?: string }) =>
         reminderTool(config, () => store, {
           channel: ctx.messageChannel,
+          sessionKey: ctx.sessionKey,
           senderId: ctx.requesterSenderId,
           senderIsOwner: ctx.senderIsOwner,
           directOperator: ctx.conversationReadOrigin === "direct-operator",

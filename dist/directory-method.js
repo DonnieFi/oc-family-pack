@@ -28,7 +28,7 @@ function rawRoster(raw) {
         calendars: Array.isArray(config.calendars) ? config.calendars : [],
     };
 }
-const EDIT_KEYS = ["id", "create", "displayName", "login", "gatewayProfileId", "email", "phone", "discordId", "aliases", "lobsterPreferences", "role", "color", "reminders", "devices"];
+const EDIT_KEYS = ["id", "create", "displayName", "login", "gatewayProfileId", "email", "phone", "discordId", "haUserId", "speakerId", "aliases", "lobsterPreferences", "role", "color", "reminders", "devices"];
 function parseEdits(value) {
     if (!Array.isArray(value))
         return undefined;
@@ -51,7 +51,7 @@ function parseEdits(value) {
                 return undefined;
             edit.displayName = entry.displayName;
         }
-        for (const key of ["login", "gatewayProfileId", "email", "phone", "discordId", "role", "color", "reminders"]) {
+        for (const key of ["login", "gatewayProfileId", "email", "phone", "discordId", "haUserId", "speakerId", "role", "color", "reminders"]) {
             if (!(key in entry))
                 continue;
             const field = entry[key];

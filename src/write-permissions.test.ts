@@ -191,3 +191,33 @@ test("a page's role never comes from the payload", () => {
     assert.deepEqual(writeRight(members, requester, calendar("family")), PARENTS, JSON.stringify(client));
   }
 });
+
+test("Home Assistant voice callers and spoofed voice headers never bypass parent approval for calendar writes", () => {
+  const voiceMembers = [
+    { id: "alex", profileId: "alex", displayName: "Alex", role: "parent" as const, haUserId: "ha-alex-1", speakerId: "alex", devices: [] },
+    { id: "riley", profileId: "riley", displayName: "Riley", role: "kid" as const, haUserId: "ha-riley-2", speakerId: "riley", devices: [] },
+  ];
+  const alexCal = { id: "alex", label: "Alex", kind: "personal" as const, owners: ["alex"] };
+  const rileyCal = { id: "riley", label: "Riley", kind: "personal" as const, owners: ["riley"] };
+  const familyCal = { id: "family", label: "Family", kind: "shared" as const, owners: ["alex", "riley"] };
+  const expected = { right: "needs-approval" as const, approvers: ["Alex"] };
+  const haSessionKey = "agent:family:openclaw-home-assistant:" + "b".repeat(64);
+  const voiceContexts = [
+    tool({ messageChannel: "openclaw-home-assistant", requesterSenderId: "ha_user:ha-alex-1", senderIsOwner: true }),
+    tool({ messageChannel: "openclaw-home-assistant", requesterSenderId: "speaker:alex", senderIsOwner: true }),
+    tool({ messageChannel: "openclaw-home-assistant", requesterSenderId: "speaker:riley", senderIsOwner: false }),
+    { source: "tool", api: {}, tool: { sessionKey: haSessionKey, requesterSenderId: "ha_user:ha-alex-1", senderIsOwner: true } } as never,
+    { source: "tool", api: {}, tool: { messageChannel: " ", sessionKey: haSessionKey, requesterSenderId: "speaker:riley", senderIsOwner: true } } as never,
+    tool({ conversationReadOrigin: "direct-operator", messageChannel: "openclaw-home-assistant", requesterSenderId: "ha_user:ha-alex-1", senderIsOwner: true }),
+  ];
+  for (const ctx of voiceContexts) {
+    const writeReq = resolveWriteRequester(voiceMembers, ctx);
+    assert.equal(writeReq.from, "tool");
+    const readReq = resolveRequester(voiceMembers, ctx);
+    assert.equal(readReq.from, "voice");
+    for (const cal of [alexCal, rileyCal, familyCal]) {
+      assert.deepEqual(writeRight(voiceMembers, writeReq, cal), expected);
+      assert.deepEqual(writeRight(voiceMembers, readReq, cal), expected);
+    }
+  }
+});
