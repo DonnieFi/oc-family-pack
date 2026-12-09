@@ -1,7 +1,7 @@
 // People page: a view and a patch preview of the one roster. It does not write config.
 
 import type { ControlUiHost, ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
-import { DELIVERY_NOTE, DIRECTORY_METHOD, DIRECTORY_PREVIEW_METHOD, DIRECTORY_PERSISTENCE, RESERVATION_NOTE } from "./directory-contract.ts";
+import { DELIVERY_NOTE, DIRECTORY_METHOD, DIRECTORY_PREVIEW_METHOD, PROXY_PASSWORD_METHOD, DIRECTORY_PERSISTENCE, RESERVATION_NOTE } from "./directory-contract.ts";
 import type { DirectoryDevice, DirectoryMember } from "./directory.ts";
 import { applyLobsterChoices, LOBSTER_LIMIT, LOBSTERS, lobsterArt } from "./lobsters.ts";
 
@@ -39,8 +39,73 @@ function selectField(label: string, value: string, options: readonly string[], o
   return h("label", { class: "ocfp-field" }, h("span", {}, label), select) as HTMLLabelElement;
 }
 
+function proxyPasswordForm(host: ControlUiHost, memberId: string, expectedLogin: string): HTMLElement {
+  const input = h("input", {
+    type: "password", "aria-label": "New proxy password", autocomplete: "new-password",
+    minlength: "12", required: true,
+  }) as HTMLInputElement;
+  const generate = h("button", { type: "button", class: "ocfp-btn" }, "Generate password") as HTMLButtonElement;
+  const reveal = h("button", { type: "button", class: "ocfp-btn", "aria-pressed": "false" }, "Show password") as HTMLButtonElement;
+  const submit = h("button", { type: "submit", class: "ocfp-btn" }, "Set new password") as HTMLButtonElement;
+  const status = h("p", { class: "ocfp-people-note", role: "status" });
+  const form = h("form", {},
+    h("p", { class: "ocfp-people-note" }, `This changes the proxy password for the saved login ${expectedLogin}. Copy the new password somewhere safe before submitting. It will not be shown afterward.`),
+    h("label", { class: "ocfp-field" }, h("span", {}, "New proxy password"), input),
+    generate, reveal, submit, status);
+  const details = h("details", {}, h("summary", {}, "Reset proxy password"), form) as HTMLDetailsElement;
+  const conceal = () => {
+    input.type = "password";
+    reveal.textContent = "Show password";
+    reveal.setAttribute("aria-pressed", "false");
+  };
+  details.addEventListener("toggle", () => {
+    if (!details.open) {
+      input.value = "";
+      conceal();
+    }
+  });
+  generate.addEventListener("click", () => {
+    input.value = Array.from(crypto.getRandomValues(new Uint8Array(18)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    status.textContent = "";
+  });
+  reveal.addEventListener("click", () => {
+    if (input.type === "text") conceal();
+    else {
+      input.type = "text";
+      reveal.textContent = "Hide password";
+      reveal.setAttribute("aria-pressed", "true");
+    }
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submit.disabled || document.location?.protocol !== "https:") return;
+    if (Array.from(input.value).length < 12 || new TextEncoder().encode(input.value).length > 72 ||
+        /[\u0000-\u001f\u007f]/u.test(input.value)) {
+      status.textContent = "Use at least 12 characters, at most 72 UTF-8 bytes, and no control characters.";
+      return;
+    }
+    const password = input.value;
+    input.value = "";
+    conceal();
+    input.disabled = generate.disabled = reveal.disabled = submit.disabled = true;
+    status.textContent = "Resetting proxy password…";
+    try {
+      const response = await host.request<{ ok?: boolean }>(PROXY_PASSWORD_METHOD, { memberId, expectedLogin, password });
+      status.textContent = response.ok === true
+        ? "Proxy password changed. Use the new password next time you sign in."
+        : "The reset was not confirmed. Check the saved login or contact the proxy administrator.";
+    } catch {
+      status.textContent = "The reset was not confirmed. Check with the proxy administrator before retrying.";
+    } finally {
+      input.disabled = generate.disabled = reveal.disabled = submit.disabled = false;
+    }
+  });
+  return details;
+}
+
 type DirectoryResponse = {
   demo?: boolean;
+  canResetProxyPassword?: boolean;
   persistence?: string;
   delivery?: string;
   reservation?: string;
@@ -168,18 +233,19 @@ export function mountPeoplePage(container: HTMLElement, initial: ControlUiViewCo
           return;
         }
         const members = Array.isArray(body?.members) ? body.members.map(memberDraft) : [];
-        render(members, body?.persistence ?? DIRECTORY_PERSISTENCE, body?.delivery ?? DELIVERY_NOTE, body?.reservation ?? RESERVATION_NOTE, body?.demo === true);
+        render(members, body?.persistence ?? DIRECTORY_PERSISTENCE, body?.delivery ?? DELIVERY_NOTE, body?.reservation ?? RESERVATION_NOTE, body?.demo === true, body?.canResetProxyPassword === true && host.connection.canAdmin);
       },
       () => {
         if (!disposed) show(h("p", { class: "ocfp-people-note" }, "People didn't load."));
       },
     );
   };
-  const render = (members: DirectoryMember[], persistence: string, delivery: string, reservation: string, demo: boolean) => {
+  const render = (members: DirectoryMember[], persistence: string, delivery: string, reservation: string, demo: boolean, canReset: boolean) => {
     let selected = 0;
     let profileOpen = false;
     let saving = false;
     let onlineProfiles = new Set<string>();
+    const savedLogins = new Map(members.map((member) => [member.id, member.login]));
     const edited = new Set<number>();
     const newMembers = new Set<string>();
     const linkEdits = new Map<string, string | null>();
@@ -203,7 +269,7 @@ export function mountPeoplePage(container: HTMLElement, initial: ControlUiViewCo
         form.append(h("p", { class: "ocfp-people-note" }, "No one is in the family yet. Add someone with `openclaw family setup`."));
         return;
       }
-      const profileStatus = h("p", { class: "ocfp-people-note", role: "status" });
+      const profileStatus = h("p", { class: "ocfp-people-note", role: "status", "data-ocfp-profile-status": true });
       const chooseProfile = h("button", { type: "button", class: "ocfp-btn", disabled: demo }, "Choose OpenClaw profile") as HTMLButtonElement;
       const profilePicker = h("div", { class: "ocfp-field" });
       const selectedLink = () => linkEdits.has(member.id) ? linkEdits.get(member.id) : member.gatewayProfileId;
@@ -346,6 +412,10 @@ export function mountPeoplePage(container: HTMLElement, initial: ControlUiViewCo
         (key === "Email" || key === "Phone" ? contact : key === "Login" || key === "Discord id" || key === "Home Assistant user id" || key === "Voice speaker id" || key === "Reminders" ? signIn : identity).append(label);
       }
       signIn.append(chooseProfile, profilePicker, profileStatus);
+      const savedLogin = savedLogins.get(member.id);
+      if (!demo && canReset && savedLogin && !newMembers.has(member.id) && document.location?.protocol === "https:") {
+        signIn.append(proxyPasswordForm(host, member.id, savedLogin));
+      }
       const chosen = applyLobsterChoices(member.lobsterPreferences);
       const unknown = (member.lobsterPreferences ?? []).filter((id, index, all) => !LOBSTERS.some((lobster) => lobster.id === id) && all.indexOf(id) === index);
       const bannerArt = h("div", { class: "ocfp-profile-banner-art" });
@@ -498,6 +568,7 @@ export function mountPeoplePage(container: HTMLElement, initial: ControlUiViewCo
         selected = 0;
       }
       profileOpen = false;
+      form.replaceChildren();
       paintList();
       syncView();
       list.querySelector<HTMLButtonElement>("button")?.focus();
@@ -557,6 +628,8 @@ export function mountPeoplePage(container: HTMLElement, initial: ControlUiViewCo
           }
           if (Array.isArray(body?.members)) {
             members.splice(0, members.length, ...body.members.map(memberDraft));
+            savedLogins.clear();
+            for (const member of members) savedLogins.set(member.id, member.login);
             edited.clear();
             linkEdits.clear();
             newMembers.clear();
@@ -620,7 +693,11 @@ export function mountPeoplePage(container: HTMLElement, initial: ControlUiViewCo
           if (disposed || !host.connection.connected) return;
           onlineProfiles = onlineProfileIds(presence);
           paintList();
-          paintForm();
+          const member = members[selected];
+          const status = form.querySelector("[data-ocfp-profile-status]");
+          if (member && status?.textContent?.startsWith("OpenClaw profile connected")) {
+            status.textContent = isOnline(member) ? "OpenClaw profile connected · Online." : "OpenClaw profile connected.";
+          }
         },
         () => {
           if (!disposed) onlineProfiles = new Set();
@@ -646,10 +723,12 @@ export function mountPeoplePage(container: HTMLElement, initial: ControlUiViewCo
   load();
   let connected = host.connection.connected;
   let writable = host.connection.canWrite;
+  let admin = host.connection.canAdmin;
   const stop = host.subscribe(() => {
-    if (connected === host.connection.connected && writable === host.connection.canWrite) return;
+    if (connected === host.connection.connected && writable === host.connection.canWrite && admin === host.connection.canAdmin) return;
     connected = host.connection.connected;
     writable = host.connection.canWrite;
+    admin = host.connection.canAdmin;
     load();
   });
   const dispose = () => {

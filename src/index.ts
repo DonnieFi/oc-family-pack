@@ -21,7 +21,8 @@ import { briefDirectory, startBriefs } from "./briefs.ts";
 import { deliver } from "./discord-delivery.ts";
 import { SET_REMINDER_MODE_TOOL, SetReminderModeSchema, reminderTool, startReminders } from "./reminders.ts";
 import { FAMILY_CONTACT_TOOL, FamilyContactSchema, contactAuthority, familyContact } from "./contact.ts";
-import { DIRECTORY_METHOD, DIRECTORY_PREVIEW_METHOD } from "./directory-contract.ts";
+import { DIRECTORY_METHOD, DIRECTORY_PREVIEW_METHOD, PROXY_PASSWORD_METHOD } from "./directory-contract.ts";
+import { configuredProxyPasswordReset, proxyPasswordMethod } from "./proxy-password.ts";
 import { directoryMethod, directoryPreviewMethod } from "./directory-method.ts";
 import { TODAY_HOME_METHOD } from "./today-home.ts";
 import { todayHomeMethod } from "./today-home-method.ts";
@@ -239,7 +240,11 @@ const plugin = defineFeaturePlugin({
     let latestConfig = config;
     const directoryConfig = () => latestConfig;
     const directoryRaw = () => latestRaw;
-    api.registerGatewayMethod(DIRECTORY_METHOD, directoryMethod(directoryConfig, directoryRaw), { scope: "operator.write" });
+    const resetProxyPassword = configuredProxyPasswordReset();
+    api.registerGatewayMethod(DIRECTORY_METHOD, directoryMethod(directoryConfig, directoryRaw, resetProxyPassword !== undefined), { scope: "operator.write" });
+    if (resetProxyPassword !== undefined) {
+      api.registerGatewayMethod(PROXY_PASSWORD_METHOD, proxyPasswordMethod(directoryConfig, resetProxyPassword), { scope: "operator.admin" });
+    }
     api.registerGatewayMethod(
       DIRECTORY_PREVIEW_METHOD,
       directoryPreviewMethod(directoryConfig, directoryRaw, {

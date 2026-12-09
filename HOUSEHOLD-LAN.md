@@ -128,3 +128,35 @@ If a kid will change a shared calendar, apply the `approvals.plugin` block that 
 Review any existing `approvals.plugin` configuration before applying the block; it is a shared Gateway setting. If the household bot uses native Discord approvals, make its `execApprovals.approvers` list parent-only as well. Setup warns about Discord forwarding destinations outside the current parent roster, about non-parents on the household bot’s configured native list, and about roster kids or guests on other native lists. It does not change Gateway settings for you.
 
 Enable writes for the proof window, then have a kid change a shared event and confirm a parent gets the approval and the kid cannot approve it. Turn writes back off until the household is ready.
+
+### Optional: reset a proxy password from People
+
+The LAN proxy, not OpenClaw or the roster, owns these passwords. An operator can
+enable the People reset form by setting `OPENCLAW_FAMILY_PASSWORD_HELPER` in the
+**Gateway service environment** to an absolute path to a trusted executable,
+then restarting the Gateway. This option is off by default. It does not affect
+OpenClaw invites, the Gateway password, or Google/Discord sign-in.
+
+Only a named roster parent with the Gateway's `operator.admin` scope can reset
+an existing saved proxy login. The parent opens **People → Sign-in & linked
+accounts → Reset proxy password**, generates or enters a new password, saves
+it in a password manager, and selects **Set new password**. Do this over your
+trusted HTTPS Household LAN URL. A reset does not revoke existing OpenClaw
+connections or device tokens; verify the next sign-in in a fresh browser
+profile and handle device revocation separately if needed.
+
+The executable is an identity-provider adapter installed and audited by the
+operator. Family Pack does not install one, connect to the Caddy admin API, or
+grant Docker access. The adapter is called without arguments and with a
+minimal `PATH`. It receives a single JSON object (`login` and `password`)
+on stdin, followed by a newline and EOF. It must enforce its own allowlist,
+find exactly one existing account, hash the password according to the proxy's
+configuration, validate the update, apply it, and return exit status 0 only
+when the change is active. Do not put secrets in logs, argv, or temporary
+files. stdout and stderr are ignored; arrange private diagnostics without
+secrets. Nonzero exit, unavailability, or a 15-second timeout is reported as
+**not confirmed**, not as a rollback. Serialize and make activation
+transactional at the provider; do not leave background children on timeout.
+Do not give the Gateway new proxy-admin or container privileges just to use
+this feature. If your proxy is managed independently and has no such adapter,
+keep the option off and reset passwords at the proxy as described above.
