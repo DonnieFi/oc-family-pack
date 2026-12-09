@@ -10,6 +10,7 @@ import { DEMO_MEMBERS } from "./demo.js";
 import { parseConfig } from "./config.js";
 import { accessModeFor } from "./access.js";
 import { isRosterParent } from "./visibility.js";
+import { canResetProxyPassword } from "./proxy-password.js";
 import { viewerOf } from "./week-method.js";
 async function loadNativeProfiles() {
     const response = await dispatchGatewayMethod("users.list", {});
@@ -123,7 +124,7 @@ export const defaultPersistRoster = async (operation, check) => {
     }
 };
 /** The roster a parent may view. Demo mode shows the sample family and no private network data beyond that sample. */
-export function directoryMethod(config, _raw) {
+export function directoryMethod(config, _raw, passwordResetConfigured = false) {
     return async ({ client, respond }) => {
         const current = config();
         if (!isRosterParent(current, viewerOf(client, current.accessMode))) {
@@ -132,6 +133,7 @@ export function directoryMethod(config, _raw) {
         }
         respond(true, {
             demo: current.demo,
+            canResetProxyPassword: passwordResetConfigured && canResetProxyPassword(current, client),
             persistence: DIRECTORY_PERSISTENCE,
             delivery: DELIVERY_NOTE,
             reservation: RESERVATION_NOTE,

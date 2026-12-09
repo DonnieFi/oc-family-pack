@@ -485,6 +485,165 @@ test("setup still prints the approvals block when a target or account is missing
   assert.match(planSetup(wrongAccountHost, {}, READY, "UTC").text, /Gateway plugin approvals:/);
 });
 
+const MULTI_AGENTS = { list: [{ id: "coding", default: true }, { id: "household" }] };
+const MULTI_BOTS = { discord: { accounts: { default: {}, family: {} } } };
+const PARENT_WITH_DISCORD = { ...ALEX, discordId: SNOWFLAKE };
+const PARENT_TARGET = { channel: "discord", to: `user:${SNOWFLAKE}`, accountId: "family" };
+
+function approvalPatch(text: string) {
+  const start = text.indexOf('{\n  "approvals":');
+  assert.notEqual(start, -1, text);
+  const body = text.slice(start);
+  return JSON.parse(body.slice(0, body.indexOf("\n}\n") + 2)).approvals.plugin;
+}
+
+test("setup gives no plugin forwarding patch until the household Discord account is chosen", () => {
+  const fixture = {
+    ...host({ ...complete, agentId: "household", members: [PARENT_WITH_DISCORD] }, lanGateway()),
+    agents: MULTI_AGENTS,
+    channels: MULTI_BOTS,
+    approvals: { plugin: { enabled: true, mode: "targets", targets: [{ channel: "discord", to: PARENT_TARGET.to }] } },
+  };
+  const result = planSetup(fixture, {}, READY, "UTC");
+  assert.equal(result.ok, false);
+  assert.match(result.text, /More than one Discord account is configured/);
+  assert.match(result.text, /config\.discordAccount/);
+  assert.doesNotMatch(result.text, /"approvals":/);
+});
+
+test("setup requires a household agent for multi-agent forwarding even if the host has a default agent", () => {
+  const fixture = {
+    ...host({ ...complete, discordAccount: "family", members: [PARENT_WITH_DISCORD] }, lanGateway()),
+    agents: MULTI_AGENTS,
+    channels: MULTI_BOTS,
+  };
+  const missing = planSetup(fixture, {}, READY, "UTC");
+  assert.equal(missing.ok, false);
+  assert.match(missing.text, /setup --agent AGENT_ID/);
+  assert.doesNotMatch(missing.text, /"approvals":/);
+
+  const chosen = planSetup(fixture, { agent: "household" }, READY, "UTC");
+  assert.equal(patchOf(chosen.text).plugins.entries["oc-family-pack"].config.agentId, "household");
+  assert.deepEqual(approvalPatch(chosen.text), {
+    enabled: true, mode: "targets", agentFilter: ["household"], targets: [PARENT_TARGET],
+  });
+});
+
+test("a single named Discord account is explicit in the patch, even when named default", () => {
+  const fixture = {
+    ...host({ ...complete, members: [PARENT_WITH_DISCORD] }, lanGateway()),
+    channels: { discord: { accounts: { default: {} } } },
+  };
+  const result = planSetup(fixture, {}, READY, "UTC");
+  assert.deepEqual(approvalPatch(result.text).targets, [{ ...PARENT_TARGET, accountId: "default" }]);
+});
+
+test("setup can use one account-wide binding but won't infer an agent from a room or conflicting bindings", () => {
+  const fixture = {
+    ...host({ ...complete, discordAccount: "family", members: [PARENT_WITH_DISCORD] }, lanGateway()),
+    agents: { list: [{ id: "coding" }, { id: "household" }] },
+    channels: MULTI_BOTS,
+  };
+  const match = { channel: "discord", accountId: "family" };
+  const binding = { agentId: "household", match };
+  const exact = planSetup({ ...fixture, bindings: [binding] }, {}, READY, "UTC");
+  assert.match(exact.text, /^Agent: Done$/m);
+  assert.deepEqual(approvalPatch(exact.text).agentFilter, ["household"]);
+
+  for (const bindings of [
+    [{ ...binding, match: { ...match, guildId: SNOWFLAKE } }],
+    [binding, { agentId: "coding", match }],
+    [binding, { agentId: "coding", match: { ...match, guildId: SNOWFLAKE } }],
+    [binding, { agentId: "coding", match: { ...match, accountId: "*", guildId: SNOWFLAKE } }],
+    [{ ...binding, type: "acp" }],
+  ]) {
+    const result = planSetup({ ...fixture, bindings }, {}, READY, "UTC");
+    assert.doesNotMatch(result.text, /"approvals":/);
+    assert.match(result.text, /setup --agent AGENT_ID/);
+  }
+});
+
+test("a binding for an inferred Discord account does not choose the runtime household agent", () => {
+  const fixture = {
+    ...host({ ...complete, members: [PARENT_WITH_DISCORD] }, lanGateway()),
+    agents: { list: [{ id: "coding" }, { id: "household" }] },
+    channels: { discord: { accounts: { family: {} } } },
+    bindings: [{ agentId: "household", match: { channel: "discord", accountId: "family" } }],
+  };
+  const result = planSetup(fixture, {}, READY, "UTC");
+  assert.match(result.text, /^Agent: To do$/m);
+  assert.doesNotMatch(result.text, /"approvals":/);
+});
+
+test("setup flags stale Discord recipients in forwarding and the household bot's inherited native list", () => {
+  const oldId = "100000000000000004";
+  const fixture = {
+    ...host({ ...complete, discordAccount: "family", members: [PARENT_WITH_DISCORD] }, lanGateway()),
+    channels: { discord: {
+      execApprovals: { approvers: [SNOWFLAKE, oldId] },
+      accounts: { family: {}, coding: { execApprovals: { approvers: [oldId] } } },
+    } },
+    approvals: { plugin: { enabled: true, mode: "targets", targets: [PARENT_TARGET, { ...PARENT_TARGET, to: `user:${oldId}` }] } },
+  };
+  const result = planSetup(fixture, {}, READY, "UTC");
+  assert.match(result.text, /channels\.discord\.execApprovals\.approvers.*not on the current parent roster/);
+  assert.match(result.text, /approvals\.plugin\.targets.*outside the current parent roster/);
+  assert.doesNotMatch(result.text, /accounts\.coding\.execApprovals/);
+  assert.ok(!result.text.includes(oldId));
+});
+
+test("setup only treats the exact household agent filter as applied on shared Gateways", () => {
+  const fixture = {
+    ...host({ ...complete, discordAccount: "family", agentId: "household", members: [PARENT_WITH_DISCORD] }, lanGateway()),
+    agents: MULTI_AGENTS,
+    channels: MULTI_BOTS,
+  };
+  const exact = { enabled: true, mode: "targets", targets: [PARENT_TARGET], agentFilter: ["household"] };
+  for (const agentFilter of [undefined, [], ["coding"], ["household", "coding"]]) {
+    const result = planSetup({ ...fixture, approvals: { plugin: { ...exact, agentFilter } } }, {}, READY, "UTC");
+    assert.equal(result.ok, false);
+    assert.deepEqual(approvalPatch(result.text), exact);
+  }
+  const result = planSetup({ ...fixture, approvals: { plugin: exact } }, {}, READY, "UTC");
+  assert.equal(result.ok, true);
+  assert.doesNotMatch(result.text, /Gateway plugin approvals:/);
+});
+
+test("setup uses the updated Discord ID for approvals when a parent's ID changes", () => {
+  const fixture = host({ ...complete, members: [PARENT_WITH_DISCORD] }, lanGateway());
+  const replacement = "100000000000000002";
+  const result = planSetup(fixture, { discord: [`alex=${replacement}`] }, READY, "UTC");
+  assert.deepEqual(approvalPatch(result.text).targets, [{ channel: "discord", accountId: "default", to: `user:${replacement}` }]);
+});
+
+test("setup flags kids and guests in active native approver lists without adding them to plugin targets", () => {
+  const kidId = "100000000000000002";
+  const guestId = "100000000000000003";
+  const members = [
+    PARENT_WITH_DISCORD,
+    { id: "riley", displayName: "Riley", role: "kid", discordId: kidId },
+    { id: "casey", displayName: "Casey", role: "guest", discordId: guestId },
+  ];
+  const fixture = {
+    ...host({ ...complete, discordAccount: "family", members }, lanGateway()),
+    channels: { discord: {
+      execApprovals: { approvers: [`discord:<@!${kidId}>`] },
+      accounts: {
+        default: { execApprovals: { approvers: [SNOWFLAKE] } },
+        family: { execApprovals: { enabled: true, approvers: [`user:${guestId}`] } },
+        disabled: { execApprovals: { enabled: false, approvers: [kidId] } },
+      },
+    } },
+  };
+  const result = planSetup(fixture, {}, READY, "UTC");
+  const warnings = result.text.split("\n").filter((line) => line.startsWith("Warning:"));
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0] ?? "", /channels\.discord\.execApprovals\.approvers/);
+  assert.match(warnings[1] ?? "", /channels\.discord\.accounts\.family\.execApprovals\.approvers/);
+  assert.deepEqual(approvalPatch(result.text).targets, [PARENT_TARGET]);
+  assert.ok(!result.text.includes(kidId) && !result.text.includes(guestId));
+});
+
 test("a trusted-proxy Gateway that omits accessMode is treated as LAN", () => {
   const { accessMode: _ignored, ...withoutMode } = complete;
   const result = planSetup(host(withoutMode, lanGateway()), {}, READY, "UTC");

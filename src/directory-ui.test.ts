@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
 import type { ControlUiHost, ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
-import { DIRECTORY_METHOD, DIRECTORY_PREVIEW_METHOD } from "./directory-contract.ts";
+import { DIRECTORY_METHOD, DIRECTORY_PREVIEW_METHOD, PROXY_PASSWORD_METHOD } from "./directory-contract.ts";
 import { mountPeoplePage, onlineProfileIds } from "./directory-ui.ts";
 
 const mounted: AbortController[] = [];
@@ -32,8 +32,9 @@ const RILEY = {
   ],
 };
 
-function mount(canWrite: boolean, request: (method: string, params: unknown) => Promise<unknown>) {
+function mount(canWrite: boolean, request: (method: string, params: unknown) => Promise<unknown>, canAdmin = false, protocol = "https:") {
   const window = parseHTML("<!doctype html><html><body></body></html>");
+  Object.defineProperty(window.document, "location", { value: { protocol } });
   globalThis.document = window.document;
   globalThis.HTMLElement = window.HTMLElement;
   const container = window.document.createElement("div");
@@ -42,7 +43,7 @@ function mount(canWrite: boolean, request: (method: string, params: unknown) => 
   mounted.push(signal);
   const calls: unknown[][] = [];
   const host = {
-    connection: { connected: true, canRead: true, canWrite, canGrant: false, canAdmin: false, assistantAgentId: null },
+    connection: { connected: true, canRead: true, canWrite, canGrant: false, canAdmin, assistantAgentId: null },
     request: (method: string, params: unknown) => {
       calls.push([method, params]);
       return request(method, params);
@@ -325,4 +326,55 @@ test("People exposes optional Home Assistant user id and voice speaker id under 
   };
   assert.equal(sent.edits[0]?.haUserId, "ha-riley-2");
   assert.equal(sent.edits[0]?.speakerId, null);
+});
+
+test("only an enabled admin sees the reset form; submitting uses the saved login and clears the input", async () => {
+  const fixture = { demo: false, canResetProxyPassword: true, members: [RILEY] };
+  const parent = mount(true, async () => fixture);
+  await flush();
+  assert.equal(parent.container.querySelector('input[type="password"]'), null);
+
+  const http = mount(true, async () => fixture, true, "http:");
+  await flush();
+  assert.equal(http.container.querySelector('input[type="password"]'), null);
+
+  const admin = mount(true, async (method) => method === DIRECTORY_METHOD ? fixture : { ok: true }, true);
+  await flush();
+  const input = admin.container.querySelector<HTMLInputElement>('input[aria-label="New proxy password"]');
+  const form = input?.closest("form");
+  const generate = [...(form?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Generate password");
+  assert.ok(input && form && generate);
+  generate.click();
+  const generated = input.value;
+  assert.match(generated, /^[a-f0-9]{36}$/);
+
+  const login = admin.container.querySelector<HTMLInputElement>('input[aria-label="Login"]');
+  assert.ok(login);
+  login.value = "unsaved@example.test";
+  login.dispatchEvent(new admin.document.defaultView!.Event("input"));
+  form.dispatchEvent(new admin.document.defaultView!.Event("submit", { cancelable: true }));
+  await flush();
+  assert.deepEqual(admin.calls.find(([method]) => method === PROXY_PASSWORD_METHOD), [
+    PROXY_PASSWORD_METHOD, { memberId: RILEY.id, expectedLogin: RILEY.login, password: generated },
+  ]);
+  assert.equal(input.value, "");
+  assert.match(form.textContent ?? "", /Proxy password changed/);
+});
+
+test("late profile presence does not erase a password being entered", async () => {
+  let answerPresence!: (value: unknown) => void;
+  const presence = new Promise<unknown>((resolve) => { answerPresence = resolve; });
+  const admin = mount(true, async (method) => method === "system-presence" ? presence : {
+    demo: false, canResetProxyPassword: true, members: [{ ...RILEY, gatewayProfileId: "profile-riley" }],
+  }, true);
+  await flush();
+  admin.container.querySelector<HTMLButtonElement>(".ocfp-person")?.click();
+  const input = admin.container.querySelector<HTMLInputElement>('input[aria-label="New proxy password"]');
+  assert.ok(input);
+  input.value = "synthetic-draft-password";
+  answerPresence([{ user: { id: "profile-riley" } }]);
+  await flush();
+  assert.equal(admin.container.querySelector('input[aria-label="New proxy password"]'), input);
+  assert.equal(input.value, "synthetic-draft-password");
+  assert.match(admin.container.textContent ?? "", /OpenClaw profile connected · Online/);
 });

@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-09
 
+Safer household approval routing, optional proxy password resets, and Home Assistant voice identity.
+
+- Add an opt-in **People → Sign-in & linked accounts → Reset proxy password** form for existing saved proxy logins. Only named roster parents with `operator.admin` can use it. An operator-installed trusted proxy helper is required; the feature is disabled by default and does not change OpenClaw, Google, or Discord credentials.
+- Scope setup's plugin approval recommendations to the household Discord account and agent. Require an explicit choice when account or agent routing is ambiguous instead of falling back to another bot.
+- Warn about stale approval recipients and kids or guests listed as native Discord approvers. Agent filters scope an agent's plugin approvals, not only Family Pack requests.
+- Resolve optional Home Assistant voice caller identity and expose its mapping fields in People.
 - In the optional Home Assistant voice path, use a roster match only for signed-in accounts in a Gateway-bound conversation. Speaker labels remain guest hints, and voice turns do not gain write or reminder authority.
 
 ## 0.3.0 — 2026-11-25

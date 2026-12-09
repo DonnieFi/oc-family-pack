@@ -12,6 +12,7 @@ import { parseConfig } from "./config.ts";
 import { accessModeFor } from "./access.ts";
 import type { Config } from "./types.ts";
 import { isRosterParent } from "./visibility.ts";
+import { canResetProxyPassword } from "./proxy-password.ts";
 import { viewerOf } from "./week-method.ts";
 
 type Respond = Pick<GatewayRequestHandlerOptions, "params" | "respond"> &
@@ -132,7 +133,7 @@ export const defaultPersistRoster: PersistRosterFn = async (operation, check) =>
 };
 
 /** The roster a parent may view. Demo mode shows the sample family and no private network data beyond that sample. */
-export function directoryMethod(config: () => Config, _raw: () => unknown) {
+export function directoryMethod(config: () => Config, _raw: () => unknown, passwordResetConfigured = false) {
   return async ({ client, respond }: Pick<Respond, "respond"> & Partial<Pick<Respond, "client">>): Promise<void> => {
     const current = config();
     if (!isRosterParent(current, viewerOf(client, current.accessMode))) {
@@ -141,6 +142,7 @@ export function directoryMethod(config: () => Config, _raw: () => unknown) {
     }
     respond(true, {
       demo: current.demo,
+      canResetProxyPassword: passwordResetConfigured && canResetProxyPassword(current, client),
       persistence: DIRECTORY_PERSISTENCE,
       delivery: DELIVERY_NOTE,
       reservation: RESERVATION_NOTE,

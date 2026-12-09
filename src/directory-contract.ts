@@ -1,6 +1,7 @@
 /** Gateway methods for the People page. The page bundle imports this file only. */
 export const DIRECTORY_METHOD = "family.directory";
 export const DIRECTORY_PREVIEW_METHOD = "family.directory.preview";
+export const PROXY_PASSWORD_METHOD = "family.directory.resetProxyPassword";
 export const PEOPLE_PAGE_ID = "people";
 
 /**
