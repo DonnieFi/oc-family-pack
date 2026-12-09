@@ -344,7 +344,17 @@ It boots a throwaway Gateway on a temp state dir and a free loopback port, never
 
 ## Roadmap
 
-Shipped work is checked. Chores are still later. This version has no undo, no messaging-service picker, no Home Assistant, no RSVP, and no appearance themes.
+Shipped work is checked. Chores are still later. This version has no undo, no messaging-service picker, no standalone Home Assistant integration, no RSVP, and no appearance themes.
+
+### Optional Home Assistant caller identity
+
+A Gateway bridge that supports caller-bound `per_conversation` sessions can pass
+a signed-in HA account for calendar reads. Link the HA account in **People**.
+Speaker labels, anonymous callers, and legacy unbound turns get shared-calendar
+guest scope. Voice identity does not grant calendar-write or reminder permissions.
+This is a source integration, not a tested co-install with the private DonnieFi
+bridge pair. Its declared Gateway peers do not overlap Family Pack’s supported
+host range.
 
 - [x] Family page: Monday–Sunday week, weather, and chat strip
 - [x] Add and change events from chat and the page

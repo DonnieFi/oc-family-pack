@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In the optional Home Assistant voice path, use a roster match only for signed-in accounts in a Gateway-bound conversation. Speaker labels remain guest hints, and voice turns do not gain write or reminder authority.
+
 ## 0.3.0 — 2026-11-25
 
 Deeper integration with OpenClaw Multiplayer, plus a cleaner Family week layout and school-off mode.
