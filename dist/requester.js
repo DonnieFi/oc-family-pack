@@ -8,18 +8,8 @@ export function requesterFromFacts(members, facts) {
     }
     const isHomeAssistantVoice = channel === "openclaw-home-assistant" || (channel === undefined && HA_VOICE_SESSION.test(facts.sessionKey ?? ""));
     if (isHomeAssistantVoice) {
-        const senderId = facts.senderId?.trim();
-        let member;
-        if (senderId?.startsWith("ha_user:")) {
-            const id = senderId.slice("ha_user:".length);
-            if (id)
-                member = members.find((entry) => entry.haUserId === id);
-        }
-        else if (senderId?.startsWith("speaker:")) {
-            const id = senderId.slice("speaker:".length).toLowerCase();
-            if (id)
-                member = members.find((entry) => entry.speakerId?.toLowerCase() === id);
-        }
+        const id = /^ha_session_user:([A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/.exec(facts.senderId ?? "")?.[1];
+        const member = id && members.find((entry) => entry.haUserId === id);
         return member ? { from: "voice", member } : { from: "voice" };
     }
     return { from: "tool", senderIsOwner: facts.senderIsOwner === true };

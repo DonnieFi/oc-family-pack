@@ -6,7 +6,7 @@ import type { MemberConfig } from "./types.ts";
  * for a tool, its message channel. Nothing in the call's input reaches this.
  * - discord: member is the roster person with that exact discordId; no member means unmatched.
  * - voice: Home Assistant voice turn (`openclaw-home-assistant` or its host-attested sessionKey);
- *   member is the roster person matching `ha_user:<id>` or `speaker:<id>`, else unmatched.
+ *   Only a Gateway-bound HA user is a roster identity. Speaker labels are presentation metadata.
  * - tool: a tool call off Discord/voice, where the host's owner flag is the only signal.
  * - page: a session action from the Control UI page. `client` is the host's copy of the
  *   connection's granted scopes, never anything from the action's payload.
@@ -38,15 +38,8 @@ export function requesterFromFacts(members: readonly MemberConfig[], facts: Call
   const isHomeAssistantVoice =
     channel === "openclaw-home-assistant" || (channel === undefined && HA_VOICE_SESSION.test(facts.sessionKey ?? ""));
   if (isHomeAssistantVoice) {
-    const senderId = facts.senderId?.trim();
-    let member: MemberConfig | undefined;
-    if (senderId?.startsWith("ha_user:")) {
-      const id = senderId.slice("ha_user:".length);
-      if (id) member = members.find((entry) => entry.haUserId === id);
-    } else if (senderId?.startsWith("speaker:")) {
-      const id = senderId.slice("speaker:".length).toLowerCase();
-      if (id) member = members.find((entry) => entry.speakerId?.toLowerCase() === id);
-    }
+    const id = /^ha_session_user:([A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/.exec(facts.senderId ?? "")?.[1];
+    const member = id && members.find((entry) => entry.haUserId === id);
     return member ? { from: "voice", member } : { from: "voice" };
   }
   return { from: "tool", senderIsOwner: facts.senderIsOwner === true };

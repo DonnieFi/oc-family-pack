@@ -205,7 +205,7 @@ test("the caller comes from the tool context: Discord roster match or guest, own
   assert.deepEqual(scheduleCaller(members, tool({ messageChannel: "telegram", requesterSenderId: CALLA_DISCORD })), guest);
 });
 
-test("Home Assistant voice caller resolves ha_user or speaker id to roster member, else guest", async () => {
+test("Home Assistant voice only grants member reads to a session-bound HA user", async () => {
   const voiceConfig = parseConfig({
     timezone: TZ,
     members: [
@@ -220,46 +220,15 @@ test("Home Assistant voice caller resolves ha_user or speaker id to roster membe
   });
   const members = voiceConfig.members;
   const guest = { viewer: { kind: "person", username: undefined } };
-  assert.deepEqual(
-    scheduleCaller(members, tool({ messageChannel: "openclaw-home-assistant", requesterSenderId: "ha_user:ha-alex-1" })),
-    { viewer: { kind: "member", id: "alex" }, me: "alex" },
-  );
-  assert.deepEqual(
-    scheduleCaller(members, tool({ messageChannel: "openclaw-home-assistant", requesterSenderId: "speaker:RILEY" })),
-    { viewer: { kind: "member", id: "riley" }, me: "riley" },
-  );
-  assert.deepEqual(
-    scheduleCaller(members, tool({ messageChannel: "openclaw-home-assistant", requesterSenderId: "speaker:stranger", senderIsOwner: true })),
-    guest,
-  );
-  assert.deepEqual(
-    scheduleCaller(members, tool({ messageChannel: "openclaw-home-assistant", requesterSenderId: "paired-client-1", senderIsOwner: true })),
-    guest,
-  );
-  assert.deepEqual(
-    scheduleCaller(members, tool({ messageChannel: "openclaw-home-assistant", senderIsOwner: true })),
-    guest,
-  );
-  // OpenClaw strips non-gateway plugin channel IDs from messageChannel; sessionKey carries the host-attested HA voice route.
-  const haSessionKey = "agent:family:openclaw-home-assistant:" + "a".repeat(64);
-  assert.deepEqual(
-    scheduleCaller(members, { source: "tool", api: {}, tool: { sessionKey: haSessionKey, requesterSenderId: "ha_user:ha-alex-1", senderIsOwner: false } } as never),
-    { viewer: { kind: "member", id: "alex" }, me: "alex" },
-  );
-  assert.deepEqual(
-    scheduleCaller(members, { source: "tool", api: {}, tool: { messageChannel: "   ", sessionKey: haSessionKey, requesterSenderId: "speaker:riley", senderIsOwner: false } } as never),
-    { viewer: { kind: "member", id: "riley" }, me: "riley" },
-  );
-  assert.deepEqual(
-    scheduleCaller(members, { source: "tool", api: {}, tool: { sessionKey: haSessionKey, requesterSenderId: "paired-client-1", senderIsOwner: true } } as never),
-    guest,
-  );
-  // Malformed sessionKey does not trigger voice caller matching.
-  assert.deepEqual(
-    scheduleCaller(members, { source: "tool", api: {}, tool: { sessionKey: "agent:family:openclaw-home-assistant:short", requesterSenderId: "ha_user:ha-alex-1", senderIsOwner: false } } as never),
-    guest,
-  );
-  // Voice visibility: unmatched caller cannot see personal calendars; matched kid sees own + shared only, never parent private calendar.
+  const sessionKey = "agent:family:openclaw-home-assistant:" + "a".repeat(64);
+  const alex = { viewer: { kind: "member", id: "alex" }, me: "alex" };
+  assert.deepEqual(scheduleCaller(members, tool({ sessionKey, requesterSenderId: "ha_session_user:ha-alex-1" })), alex);
+  assert.deepEqual(scheduleCaller(members, tool({ messageChannel: "openclaw-home-assistant", requesterSenderId: "ha_session_user:ha-alex-1" })), alex);
+  for (const requesterSenderId of [undefined, "paired-client-1", "speaker:ALEX", "speaker:stranger", "ha_user:ha-alex-1", "ha_session_user:unknown-member"]) {
+    assert.deepEqual(scheduleCaller(members, tool({ sessionKey, messageChannel: " ", requesterSenderId, senderIsOwner: true })), guest);
+  }
+  assert.deepEqual(scheduleCaller(members, tool({ sessionKey: sessionKey.slice(0, -1), requesterSenderId: "ha_session_user:ha-alex-1" })), guest);
+
   const voiceEvents: Record<string, ReturnType<typeof timed>[]> = {
     family: [timed("f1", "Dinner", "2026-10-09", "18:00", "19:00")],
     alex: [timed("a1", "Private appointment", "2026-10-09", "10:00", "11:00")],
@@ -269,14 +238,14 @@ test("Home Assistant voice caller resolves ha_user or speaker id to roster membe
     const id = args.at(-1) ?? "";
     return { stdout: JSON.stringify({ events: voiceEvents[id] ?? [] }) };
   };
-  const unknownCaller = scheduleCaller(members, { source: "tool", api: {}, tool: { sessionKey: haSessionKey, requesterSenderId: "speaker:stranger", senderIsOwner: true } } as never);
+  const unknownCaller = scheduleCaller(members, tool({ sessionKey, requesterSenderId: "speaker:ALEX", senderIsOwner: true }));
   const unknownDay = await buildSchedule(voiceConfig, { start: "2026-10-09" }, unknownCaller, NOW, fakeGog);
   assert.equal(JSON.stringify(unknownDay).includes("Private appointment"), false);
   assert.equal(JSON.stringify(unknownDay).includes("Swim practice"), false);
   assert.equal(JSON.stringify(unknownDay).includes("Dinner"), true);
   assert.deepEqual(await buildSchedule(voiceConfig, { start: "2026-10-09", member: "me" }, unknownCaller, NOW, fakeGog), { error: ME_UNKNOWN });
 
-  const rileyCaller = scheduleCaller(members, { source: "tool", api: {}, tool: { sessionKey: haSessionKey, requesterSenderId: "speaker:riley", senderIsOwner: false } } as never);
+  const rileyCaller = scheduleCaller(members, tool({ sessionKey, requesterSenderId: "ha_session_user:ha-riley-2" }));
   const rileyMe = await buildSchedule(voiceConfig, { start: "2026-10-09", member: "me" }, rileyCaller, NOW, fakeGog);
   assert.equal(JSON.stringify(rileyMe).includes("Swim practice"), true);
   assert.equal(JSON.stringify(rileyMe).includes("Private appointment"), false);
