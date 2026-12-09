@@ -123,6 +123,8 @@ A roster role and a Gateway role are separate. `openclaw family access lan` writ
 
 ## 10. Calendar approvals
 
-If a kid will change a shared calendar, apply the `approvals.plugin` block that `openclaw family setup` prints in LAN mode. It routes the approval to the roster parents' Discord DMs. Only a parent has `operator.approvals`. The block is Gateway-wide: it also covers other plugin approvals.
+If a kid will change a shared calendar, apply the `approvals.plugin` block that `openclaw family setup` prints in LAN mode. It routes the approval to the roster parents' Discord DMs. The LAN role setup gives `operator.approvals` to parents. If the Gateway has multiple Discord accounts, set Family Pack's `discordAccount` to the household bot. If it has multiple agents, setup scopes forwarding to the household agent: it uses `agentId` or a clear account-wide binding for the configured family bot. If neither is set, run `openclaw family setup --agent AGENT_ID` and apply that patch first. The filter is per agent, not per plugin: other plugins' approvals for that agent can still use this route.
+
+Review any existing `approvals.plugin` configuration before applying the block; it is a shared Gateway setting. If the household bot uses native Discord approvals, make its `execApprovals.approvers` list parent-only as well. Setup warns about Discord forwarding destinations outside the current parent roster, about non-parents on the household bot’s configured native list, and about roster kids or guests on other native lists. It does not change Gateway settings for you.
 
 Enable writes for the proof window, then have a kid change a shared event and confirm a parent gets the approval and the kid cannot approve it. Turn writes back off until the household is ready.

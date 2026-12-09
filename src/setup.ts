@@ -340,7 +340,8 @@ function agentStep(host: unknown, config: Record<string, unknown>): SetupStep[] 
   const agents = hostAgents(host);
   const configured = typeof config.agentId === "string" && config.agentId.trim() !== "" ? config.agentId.trim().toLowerCase() : undefined;
   if (agents.ids.length <= 1 && configured === undefined) return [];
-  const chosen = configured !== undefined ? agents.ids.includes(configured) : agents.defaultId !== undefined;
+  const bound = boundDiscordAgent(host, agents.ids);
+  const chosen = configured !== undefined ? agents.ids.includes(configured) : (bound ?? agents.defaultId) !== undefined;
   const suggestion = agents.defaultId ?? (agents.ids.includes("main") ? "main" : (agents.ids[0] ?? "main"));
   const detail =
     configured !== undefined && !agents.ids.includes(configured)
@@ -441,7 +442,7 @@ function emailsOf(pairs: string[]): { emails: Map<string, string> } | { error: s
   return { emails };
 }
 
-type Patch = { skipped: string[]; patch?: string; error?: string };
+type Patch = { skipped: string[]; members?: unknown[]; error?: string };
 
 /**
  * New members go after the existing ones, which are copied exactly as written:
@@ -532,17 +533,24 @@ function membersPatch(existing: unknown[], list: Person[], ids: Map<string, stri
     return { skipped, error: error instanceof Error ? error.message : String(error) };
   }
   if (changed === 0) return { skipped };
-  const patch = { plugins: { entries: { "oc-family-pack": { config: { members: working } } } } };
-  return { skipped, patch: JSON.stringify(patch, null, 2) };
+  return { skipped, members: working };
 }
 
-/** The Discord account the family uses: the only one configured, or OpenClaw's default. */
-function discordAccount(host: unknown): string {
+function discordConfig(host: unknown): Record<string, unknown> {
+  return record(record(record(host).channels).discord);
+}
+
+function configuredDiscordAccount(host: unknown): string | undefined {
   const configured = familyConfig(host).discordAccount;
-  if (typeof configured === "string" && configured.trim() !== "") return configured.trim();
-  const accounts = Object.keys(record(record(record(record(host).channels).discord).accounts));
-  if (accounts.length > 1) return "ACCOUNT";
-  return accounts[0] ?? "default";
+  return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : undefined;
+}
+
+/** Use the configured account or the only possible account; never guess among several bots. */
+function discordAccount(host: unknown): string | undefined {
+  const configured = configuredDiscordAccount(host);
+  if (configured !== undefined) return configured;
+  const accounts = Object.keys(record(discordConfig(host).accounts));
+  return accounts.length <= 1 ? (accounts[0] ?? "default") : undefined;
 }
 
 /** `users.linkChannelIdentity` params for one person. The smoke sends exactly these. */
@@ -550,61 +558,143 @@ export function discordLink(profile: string, accountId: string, senderId: string
   return { profileId: profile, identity: { channelId: "discord", accountId, senderId } };
 }
 
-type ApprovalTarget = { channel: "discord"; to: string; accountId?: string };
+type ApprovalTarget = { channel: "discord"; to: string; accountId: string };
 
-/** The parent Discord DMs a LAN household needs for plugin approvals. */
-function expectedApprovalTargets(host: unknown, ids: Map<string, string>, extra: readonly Person[] = []): ApprovalTarget[] {
-  const members = familyConfig(host).members;
-  const account = discordAccount(host);
-  const target = (id: string | undefined): ApprovalTarget[] =>
-    id === undefined
-      ? []
-      : [{ channel: "discord", to: `user:${id}`, ...(account !== "ACCOUNT" && account !== "default" ? { accountId: account } : {}) }];
-  const targets = [
-    ...(Array.isArray(members) ? members : []).flatMap((member) => {
-      const entry = record(member);
-      if (rosterRole(member) !== "parent") return [];
-      const id =
-        typeof entry.discordId === "string"
-          ? entry.discordId
-          : ids.get(profileId(member)) ?? ids.get(referenceOf(member));
-      return target(id);
-    }),
-    ...extra.flatMap((person) => (person.role === "parent" ? target(ids.get(person.name)) : [])),
-  ];
-  const unique = new Map<string, ApprovalTarget>();
-  for (const target of targets) unique.set(`${target.to}\u0000${target.accountId ?? ""}`, target);
-  return [...unique.values()];
+/** Only infer the agent for a selected bot with a clear, account-wide route. */
+function boundDiscordAgent(host: unknown, ids: readonly string[]): string | undefined {
+  const account = configuredDiscordAccount(host);
+  if (account === undefined) return undefined;
+  const bindings = record(host).bindings;
+  const agents = new Set<string>();
+  let accountWide = false;
+  for (const rawBinding of Array.isArray(bindings) ? bindings : []) {
+    const { agentId, match: rawMatch, type } = record(rawBinding);
+    const match = record(rawMatch);
+    if ((type !== undefined && type !== "route") || match.channel !== "discord" || typeof agentId !== "string") continue;
+    const bindingAccount = match.accountId ?? "default";
+    if (bindingAccount !== account && bindingAccount !== "*") continue;
+    const specific = Object.keys(match).some((key) => key !== "channel" && key !== "accountId");
+    // Wildcard account-wide routes are fallbacks; wildcard room routes can
+    // still win over an account-wide binding.
+    if (bindingAccount === "*" && !specific) continue;
+    if (!specific) accountWide = true;
+    agents.add(agentId);
+  }
+  const [agent] = agents;
+  return accountWide && agents.size === 1 && agent !== undefined && ids.includes(agent) ? agent : undefined;
 }
 
-function approvalTargetMatches(expected: ApprovalTarget, actual: Record<string, unknown>): boolean {
-  if (typeof actual.channel !== "string" || actual.channel.toLowerCase() !== expected.channel) return false;
-  if (actual.to !== expected.to) return false;
-  const account = typeof actual.accountId === "string" && actual.accountId !== "" ? actual.accountId : undefined;
-  return expected.accountId === undefined ? account === undefined || account === "default" : account === expected.accountId;
-}
-
-function approvalsApplied(host: unknown, expected: readonly ApprovalTarget[]): boolean {
+function activePluginForwarding(host: unknown): Record<string, unknown> | undefined {
   const plugin = record(record(record(host).approvals).plugin);
-  if (plugin.enabled !== true || (plugin.mode !== "targets" && plugin.mode !== "both")) return false;
-  const actual = Array.isArray(plugin.targets) ? plugin.targets : [];
-  return expected.every((target) => actual.some((entry) => approvalTargetMatches(target, record(entry))));
+  return plugin.enabled === true && (plugin.mode === "targets" || plugin.mode === "both") ? plugin : undefined;
 }
 
-/**
- * Parent Discord targets for plugin approvals. A parent needs
- * operator.approvals (the LAN role block grants it) and a delivery target.
- */
-function approvalLines(host: unknown, ids: Map<string, string>, extra: readonly Person[] = []): string[] {
-  if (detectAccess(record(host).gateway).mode !== "lan") return [];
-  const targets = expectedApprovalTargets(host, ids, extra);
-  if (targets.length === 0 || approvalsApplied(host, targets)) return [];
-  return [
-    "",
-    "Gateway plugin approvals:",
-    "A parent needs `operator.approvals` and a Discord target to approve a kid's shared-calendar change (this block also covers other plugin approvals). Add this to the Gateway config:",
-    JSON.stringify({ approvals: { plugin: { enabled: true, mode: "targets", targets } } }, null, 2),
+function approvalsApplied(host: unknown, expected: readonly ApprovalTarget[], agentId: string | undefined): boolean {
+  const plugin = activePluginForwarding(host);
+  if (plugin === undefined) return false;
+  if (agentId !== undefined) {
+    const agents = plugin.agentFilter;
+    if (!Array.isArray(agents) || agents.length !== 1 || agents[0] !== agentId) return false;
+  }
+  // A target without accountId follows the host's default. Only accept that
+  // legacy shape where no named account can be selected as the default.
+  const implicitDefault = Object.keys(record(discordConfig(host).accounts)).length === 0;
+  const actual = Array.isArray(plugin.targets) ? plugin.targets.map(record) : [];
+  return expected.every(({ channel, to, accountId }) => actual.some((entry) =>
+    typeof entry.channel === "string" && entry.channel.toLowerCase() === channel && entry.to === to &&
+      (entry.accountId === accountId || (entry.accountId === undefined && accountId === "default" && implicitDefault)),
+  ));
+}
+
+function discordUserId(value: unknown): string | undefined {
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  const target = String(value).trim().replace(/^discord:/i, "").replace(/^user:/i, "");
+  const id = target.replace(/^<@!?(\d+)>$/, "$1");
+  return DISCORD_ID.test(id) ? id : undefined;
+}
+
+/** Native Discord approval routing can use this list instead of the plugin targets. */
+function nativeApproverWarnings(host: unknown, members: readonly unknown[], parents: ReadonlySet<string>, account?: string): string[] {
+  const discord = discordConfig(host);
+  if (discord.enabled === false) return [];
+  const accounts = record(discord.accounts);
+  const selected = account === undefined ? undefined : record(accounts[account]);
+  const householdPath = selected === undefined || selected.enabled === false
+    ? undefined
+    : selected.execApprovals === undefined
+      ? "channels.discord"
+      : `channels.discord.accounts.${account}`;
+  const nonParents = new Set(members.flatMap((member) => {
+    const id = record(member).discordId;
+    return rosterRole(member) !== "parent" && typeof id === "string" ? [id] : [];
+  }));
+  const configs = [
+    ["channels.discord", discord] as const,
+    ...Object.entries(accounts).map(([id, config]) => [`channels.discord.accounts.${id}`, record(config)] as const),
   ];
+  return configs.flatMap(([path, config]) => {
+    const { enabled, approvers } = record(config.execApprovals);
+    if (config.enabled === false || enabled === false || !Array.isArray(approvers)) return [];
+    const listed = approvers.map(discordUserId).filter((id): id is string => id !== undefined);
+    if (listed.some((id) => nonParents.has(id))) {
+      return [`Warning: \`${path}.execApprovals.approvers\` lists a Family Pack kid or guest. Use parent-only native approvers on accounts that handle family approvals.`];
+    }
+    if (path === householdPath && listed.some((id) => !parents.has(id))) {
+      return [`Warning: \`${path}.execApprovals.approvers\` includes someone not on the current parent roster. Review the household bot's native approvers.`];
+    }
+    return [];
+  });
+}
+
+type ApprovalPlan = { lines: string[]; next?: string };
+
+function approvalPlan(host: unknown, members: readonly unknown[], agentOverride?: string): ApprovalPlan {
+  if (detectAccess(record(host).gateway).mode !== "lan") return { lines: [] };
+  const account = discordAccount(host);
+  const parents = new Set(members.flatMap((member) => {
+    const id = record(member).discordId;
+    return rosterRole(member) === "parent" && typeof id === "string" ? [id] : [];
+  }));
+  const warnings = nativeApproverWarnings(host, members, parents, account);
+  const existingTargets = activePluginForwarding(host)?.targets;
+  if (parents.size > 0 && Array.isArray(existingTargets) && existingTargets.some((target) => {
+    const { channel, to } = record(target);
+    const id = discordUserId(to);
+    return typeof channel === "string" && channel.toLowerCase() === "discord" && (id === undefined || !parents.has(id));
+  })) {
+    warnings.push("Warning: `approvals.plugin.targets` includes a Discord destination outside the current parent roster. Review it; keep any routes that are intended for other uses.");
+  }
+  const lines = warnings.length > 0 ? ["", ...warnings] : [];
+  if (parents.size === 0) return { lines };
+
+  const section = [...lines, "", "Gateway plugin approvals:"];
+  if (account === undefined) {
+    const next = `Set \`${CONFIG_PATH}.discordAccount\` to the Discord account the family uses, then rerun setup.`;
+    return { lines: [...section, "More than one Discord account is configured. Setup won't guess where to send approvals."], next };
+  }
+
+  const { ids } = hostAgents(host);
+  const configured = familyConfig(host).agentId;
+  const chosen = agentOverride ?? (typeof configured === "string" ? configured.trim().toLowerCase() : "");
+  const agent = ids.length > 1 ? (chosen || boundDiscordAgent(host, ids)) : undefined;
+  if (ids.length > 1 && (agent === undefined || !ids.includes(agent))) {
+    const next = "Choose the household agent with `openclaw family setup --agent AGENT_ID`, then apply that config patch.";
+    return { lines: [...section, "Setup won't offer Gateway-wide plugin approval forwarding without a household agent."], next };
+  }
+
+  const targets: ApprovalTarget[] = [...parents].map((id) => ({ channel: "discord", to: `user:${id}`, accountId: account }));
+  if (approvalsApplied(host, targets, agent)) return { lines };
+  return {
+    lines: [
+      ...section,
+      "A parent needs `operator.approvals` and a Discord target to approve a kid's shared-calendar change. Review this Gateway config before applying it:",
+      ...(agent
+        ? ["The agent filter also covers other plugin approvals for this agent; it does not filter by plugin."]
+        : ["This block also covers other plugin approvals on the Gateway."]),
+      JSON.stringify({ approvals: { plugin: { enabled: true, mode: "targets", ...(agent ? { agentFilter: [agent] } : {}), targets } } }, null, 2),
+    ],
+    next: "Review and apply the approval block, then run the pilot preflight.",
+  };
 }
 
 function linkLines(host: unknown, ids: Map<string, string>): string[] {
@@ -614,9 +704,9 @@ function linkLines(host: unknown, ids: Map<string, string>): string[] {
     "",
     LINK_INTRO,
     "Run this after they've signed in once, so their profile exists.",
-    ...[...ids].map(([name, id]) => `openclaw gateway call users.linkChannelIdentity --params '${JSON.stringify(discordLink(`PROFILE_${name}`, account, id))}'`),
+    ...[...ids].map(([name, id]) => `openclaw gateway call users.linkChannelIdentity --params '${JSON.stringify(discordLink(`PROFILE_${name}`, account ?? "ACCOUNT", id))}'`),
     PROFILE_STEP,
-    ...(account === "ACCOUNT" ? ["Replace ACCOUNT with the `channels.discord.accounts` entry the family uses."] : []),
+    ...(account === undefined ? ["Replace ACCOUNT with the `channels.discord.accounts` entry the family uses."] : []),
   ];
 }
 
@@ -659,6 +749,8 @@ export function planSetup(host: unknown, input: SetupInput, gog: GogSetupPlan, h
       return { ok: false, text: `\`${input.agent?.trim() ?? ""}\` is not one of the configured agents (${listed}).` };
     }
   }
+  const config = familyConfig(host);
+  const existing = Array.isArray(config.members) ? config.members : [];
   const named = (input.parent ?? []).length + (input.kid ?? []).length + (input.guest ?? []).length > 0;
   const asked = named || (input.discord ?? []).length > 0 || (input.email ?? []).length > 0 || rawAgent !== undefined;
   if (asked) {
@@ -668,46 +760,20 @@ export function planSetup(host: unknown, input: SetupInput, gog: GogSetupPlan, h
     if ("error" in parsed) return { ok: false, text: parsed.error };
     const mail = emailsOf(input.email ?? []);
     if ("error" in mail) return { ok: false, text: mail.error };
-    const config = familyConfig(host);
-    const existing = config.members;
     const calendars = Array.isArray(config.calendars) ? config.calendars : [];
-    const { skipped, patch, error } = membersPatch(
-      Array.isArray(existing) ? existing : [],
-      found.list,
-      parsed.ids,
-      mail.emails,
-      calendars,
-      config.channels,
-    );
+    const { skipped, members, error } = membersPatch(existing, found.list, parsed.ids, mail.emails, calendars, config.channels);
     if (error) return { ok: false, text: error };
     const agentChanged = rawAgent !== undefined && config.agentId !== rawAgent;
-    const mergedPatch =
-      patch !== undefined && agentChanged
-        ? JSON.stringify(
-            {
-              plugins: {
-                entries: {
-                  "oc-family-pack": {
-                    config: {
-                      ...(JSON.parse(patch).plugins.entries["oc-family-pack"].config as Record<string, unknown>),
-                      agentId: rawAgent,
-                    },
-                  },
-                },
-              },
-            },
-            null,
-            2,
-          )
-        : patch !== undefined
-          ? patch
-          : agentChanged
-            ? JSON.stringify({ plugins: { entries: { "oc-family-pack": { config: { agentId: rawAgent } } } } }, null, 2)
-            : undefined;
-    if (mergedPatch) {
+    if (members !== undefined || agentChanged) {
+      const patch = { ...(members !== undefined ? { members } : {}), ...(agentChanged ? { agentId: rawAgent } : {}) };
+      const mergedPatch = JSON.stringify({ plugins: { entries: { "oc-family-pack": { config: patch } } } }, null, 2);
+      const approvals = approvalPlan(host, members ?? existing, rawAgent);
       return {
         ok: false,
-        text: [...skipped, PATCH_INTRO, mergedPatch, ...linkLines(host, parsed.ids), ...approvalLines(host, parsed.ids, found.list), "", ...checklist].join("\n"),
+        text: [
+          ...skipped, PATCH_INTRO, mergedPatch, ...linkLines(host, parsed.ids), ...approvals.lines, "", ...checklist,
+          ...(approvals.next ? ["", `Next: ${approvals.next}`] : []),
+        ].join("\n"),
       };
     }
     checklist.unshift(...skipped, "No changes to make.", "");
@@ -718,9 +784,9 @@ export function planSetup(host: unknown, input: SetupInput, gog: GogSetupPlan, h
   const quiet = quietMorningBrief(host);
   const warnings = [...derived, ...unreachable(host), ...quiet];
   const warned = warnings.length > 0 ? ["", ...warnings] : [];
-  const approvals = approvalLines(host, new Map());
+  const approvals = approvalPlan(host, existing);
   if (!next) {
-    const pendingApproval = approvals.length > 0;
+    const pendingApproval = approvals.next !== undefined;
     const unset = list.filter((step) => step.optional === true && !step.done);
     const optionalLeft = unset.length > 0 && !pendingApproval && derived.length === 0
       ? ["", "Optional pieces still unset. `openclaw family setup --guide` asks each one. skip leaves it off.", ...unset.flatMap((step) => ["", step.name, step.next])]
@@ -731,11 +797,11 @@ export function planSetup(host: unknown, input: SetupInput, gog: GogSetupPlan, h
         ...checklist,
         ...warned,
         ...optional,
-        ...approvals,
+        ...approvals.lines,
         ...optionalLeft,
         "",
-        pendingApproval
-          ? "The config is complete. Apply the approval block, then run the pilot preflight."
+        approvals.next
+          ? `Next: ${approvals.next}`
           : derived.length > 0
             ? "The checklist is complete. Run `openclaw family setup --materialize-ids`, apply its patch, then run the pilot preflight."
             : quiet.length > 0
@@ -744,5 +810,6 @@ export function planSetup(host: unknown, input: SetupInput, gog: GogSetupPlan, h
       ].join("\n"),
     };
   }
-  return { ok: false, text: [...checklist, ...warned, ...optional, ...approvals, "", `Next: ${next.next}`].join("\n") };
+  const nextStep = next.name === "Agent" ? approvals.next ?? next.next : next.next;
+  return { ok: false, text: [...checklist, ...warned, ...optional, ...approvals.lines, "", `Next: ${nextStep}`].join("\n") };
 }

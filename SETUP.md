@@ -167,7 +167,7 @@ You sign in as your `profileId`. Gateway roles and plugin roster roles are separ
 
 `openclaw family access` reports solo or LAN and changes nothing. In solo mode, everyone who opens the Control UI is the shared owner, and family members use Discord. In LAN mode, each person who signs in through the proxy needs an entry in `allowUsers`. A trusted-proxy Gateway is treated as LAN even before `accessMode` is set; setting `accessMode: "lan"` makes it explicit. A device token with no device identity is refused by the Gateway before the plugin runs. After the printed LAN roles are applied, a paired device token with no verified user is refused at connect. If the host still accepts that session, the plugin treats it as a guest and shows shared calendars only. In solo mode it is the shared owner. The cutover is [HOUSEHOLD-LAN.md](HOUSEHOLD-LAN.md).
 
-Calendar approvals use OpenClaw plugin approvals. The parent LAN role includes `operator.approvals`. In LAN mode, `openclaw family setup` prints an `approvals.plugin` block with the roster parents' Discord targets. Apply it, enable writes for the proof window, prove a kid's shared-calendar write reaches a parent, then enable reminders and briefs.
+Calendar approvals use OpenClaw plugin approvals. The parent LAN role includes `operator.approvals`. In LAN mode, `openclaw family setup` prints an `approvals.plugin` block with the roster parents' Discord targets. On a shared Gateway, choose the family's `discordAccount` and household agent before applying the block. Review the Gateway's existing forwarding and native approver lists, then prove a kid's shared-calendar write reaches a parent and the kid cannot approve it. See [Calendar approvals](HOUSEHOLD-LAN.md#10-calendar-approvals).
 
 ## After setup
 
