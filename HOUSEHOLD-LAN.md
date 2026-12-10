@@ -137,9 +137,9 @@ They do not affect OpenClaw invites, the Gateway password, or Google/Discord
 sign-in. **No Caddy?** Keep resets off, or use the external-provider option
 below. Solo mode, another proxy, and unmodified LAN installs keep working.
 
-Run `openclaw family setup --caddy` or `openclaw family access caddy` for a
-read-only check; neither installs or reconfigures Caddy. For a compatible
-existing Caddy installation, run one of these from the Gateway host:
+Run `openclaw family access caddy` for a read-only check; it never installs or
+reconfigures Caddy. For a compatible existing Caddy installation, run one of
+these from the Gateway host:
 
 ```sh
 # Native Caddy, running under the Gateway user with its private reload address:
@@ -151,14 +151,13 @@ openclaw family access caddy --caddyfile /absolute/path/to/Caddyfile \
   --enable-resets
 ```
 
-You can also use `openclaw family setup --caddy` with those same file,
-container and enable/disable flags. Both commands check the Caddyfile and
-roster and print a reviewable Gateway config patch. Apply the printed JSON
-through OpenClaw’s config workflow to actually enable the provider. `openclaw family access caddy --disable-resets`
-prints how to remove that setting. To install missing Caddy, use its official
-installation guide (or the explicitly confirmed Windows install above). The
-bundled reset provider needs a Unix host; an operator-provided adapter can
-cover other arrangements.
+This checks the Caddyfile and roster and prints a reviewable Gateway config
+patch. Apply the printed JSON through OpenClaw’s config workflow to actually
+enable the provider. `openclaw family access caddy --disable-resets` prints how
+to remove that setting. To install missing Caddy, use its official installation
+guide (or the explicitly confirmed Windows install above). The bundled reset
+provider needs a Unix host; an operator-provided adapter can cover other
+arrangements.
 
 Use a dedicated, standalone Household LAN Caddyfile, owned by the Gateway
 user (mode `0600`), in a directory that user can write. Use inline `basic_auth`

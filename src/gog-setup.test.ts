@@ -327,20 +327,16 @@ test("Caddy status works without Caddy and only probes the executable version", 
   });
   const previous = process.exitCode;
   try {
-    await actions.get("setup")!({ caddy: true });
-    assert.equal(process.exitCode, 0);
     await actions.get("access")!("caddy", [], {});
     assert.equal(process.exitCode, 0);
-    assert.deepEqual(calls, ["caddy version", "caddy version"]);
-    assert.equal(lines.length, 2);
-    for (const line of lines) {
-      assert.match(line, /Caddy was not found/);
-      assert.match(line, /Solo or non-Caddy households need no changes/);
-    }
+    assert.deepEqual(calls, ["caddy version"]);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0]!, /Caddy was not found/);
+    assert.match(lines[0]!, /Solo or non-Caddy households need no changes/);
   } finally { process.exitCode = previous; }
 });
 
-test("Caddy setup rejects mixed actions, and opt-out only prints instructions", async () => {
+test("Caddy access rejects mixed actions and flags, and opt-out only prints instructions", async () => {
   const lines: string[] = [];
   const { program, actions } = fakeProgram();
   registerFamilyCli(program, {
@@ -348,19 +344,19 @@ test("Caddy setup rejects mixed actions, and opt-out only prints instructions", 
     proxyRun: async () => assert.fail("must not call Caddy"),
     write: (line) => lines.push(line),
   });
-  const setup = actions.get("setup")!;
+  const access = actions.get("access")!;
   const previous = process.exitCode;
   try {
-    await setup({ caddy: true, parent: ["alex"] });
+    await access("caddy", [], { proxyUrl: "https://192.0.2.10" });
     assert.equal(process.exitCode, 1);
-    assert.match(lines.pop()!, /separately from roster edits/);
-    await setup({ caddy: true, caddyfile: "/example/Caddyfile", caddyContainer: "household-proxy" });
+    assert.match(lines.pop()!, /separately from LAN installation or proxy verification/);
+    await access("caddy", [], { caddyfile: "/example/Caddyfile", caddyContainer: "household-proxy" });
     assert.equal(process.exitCode, 1);
     assert.match(lines.pop()!, /Docker also needs --caddy-container and --container-caddyfile/);
-    await setup({ caddy: true, enableResets: true, disableResets: true });
+    await access("caddy", [], { enableResets: true, disableResets: true });
     assert.equal(process.exitCode, 1);
     assert.match(lines.pop()!, /Choose one Caddy action/);
-    await setup({ caddy: true, disableResets: true });
+    await access("caddy", [], { disableResets: true });
     assert.equal(process.exitCode, 0);
     assert.match(lines.pop()!, /openclaw config unset plugins\.entries\.oc-family-pack\.config\.caddyPasswordReset.*Nothing was changed/);
   } finally { process.exitCode = previous; }

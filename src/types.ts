@@ -126,6 +126,10 @@ export type CalendarConfig = {
 
 export type Location = { lat: number; lon: number; label?: string };
 
+export type CaddyResetOptions =
+  | { caddyfile: string }
+  | { caddyfile: string; container: string; containerCaddyfile: string };
+
 export type Config = {
   timezone: string;
   demo: boolean;
@@ -141,7 +145,7 @@ export type Config = {
   /** `lan` treats a paired device token as a guest; `solo` keeps the shared-owner model. */
   accessMode?: "solo" | "lan";
   /** Operator-selected Caddyfile for the bundled reset provider. Off by default. */
-  caddyPasswordReset?: { caddyfile: string; container?: string; containerCaddyfile?: string };
+  caddyPasswordReset?: CaddyResetOptions;
   /** The channels key the daily and weekly briefs post to; briefs are off without it. Channel reminders use it too. */
   summaryChannel?: string;
   /** Minutes before an event to remind its owners. Empty sends nothing. Omitted means 15. */

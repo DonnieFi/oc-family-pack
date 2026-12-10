@@ -22,41 +22,14 @@ const params = { memberId: "riley", expectedLogin: "riley@example.test", passwor
 
 test("reset uses the saved proxy login and does not return the password", async () => {
   const seen: unknown[] = [];
-  const method = proxyPasswordMethod(() => config, async (login, password, mayWrite) => {
-    seen.push([login, password]);
-    assert.equal(mayWrite?.(), true);
+  const method = proxyPasswordMethod(() => config, async (...args) => {
+    seen.push(args);
     return true;
   });
   const responses: unknown[] = [];
   await method({ client: client("alex@example.test"), hasCurrentClientAuthority: () => true, params, respond: (_ok, result) => responses.push(result) });
   assert.deepEqual(seen, [[params.expectedLogin, params.password]]);
   assert.deepEqual(responses, [{ ok: true }]);
-});
-
-test("reset rechecks authority, caller role and saved login at the write boundary", async () => {
-  let saved = config;
-  let admin = true;
-  const responses: unknown[] = [];
-  const request: Request = { client: client("alex@example.test"), hasCurrentClientAuthority: () => admin, params, respond: (_ok, result) => responses.push(result) };
-  for (const invalidate of [
-    () => { admin = false; },
-    () => { saved = { ...config, members: config.members.filter(member => member.id !== "alex") }; },
-    () => { saved = { ...config, members: config.members.map(member => member.id === "riley" ? { ...member, profileId: "new@example.test" } : member) }; },
-  ]) {
-    saved = config;
-    admin = true;
-    let entered = 0;
-    const method = proxyPasswordMethod(() => saved, async (_login, _password, mayWrite) => {
-      entered++;
-      assert.equal(mayWrite?.(), true);
-      await Promise.resolve();
-      invalidate();
-      return mayWrite?.() === true;
-    });
-    await method(request);
-    assert.equal(entered, 1);
-    assert.equal((responses.pop() as { ok: boolean }).ok, false);
-  }
 });
 
 test("reset fails closed without current named parent admin authority and a matching saved login", async () => {
@@ -70,6 +43,8 @@ test("reset fails closed without current named parent admin authority and a matc
   await method({ ...base, params: { ...params, expectedLogin: "other@example.test" } });
   await method({ ...base, params: { ...params, password: "⬡".repeat(25) } });
   await method({ ...base, params: { ...params, password: "missing\nnewline?" } });
+  await method({ ...base, params: { ...params, password: " leading-space-pass" } });
+  await method({ ...base, params: { ...params, password: "trailing-space-pass " } });
   await proxyPasswordMethod(() => ({ ...config, demo: true }), async () => { calls++; return true; })(base);
   await proxyPasswordMethod(() => ({ ...config, accessMode: "solo" }), async () => { calls++; return true; })(base);
   assert.equal(calls, 0);

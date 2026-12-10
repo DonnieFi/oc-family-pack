@@ -1,7 +1,7 @@
 import { parseConfig } from "./config.js";
 import { accessModeFor, detectAccess } from "./access.js";
 import { familyConfig } from "./setup.js";
-import { parseCaddyResetOptions, probeCaddyReset, resetCaddyPassword, validCaddyPassword } from "./caddy-password.js";
+import { parseCaddyResetOptions, probeCaddyReset, resetCaddyPassword, validProxyPassword } from "./caddy-password.js";
 import { describeCaddy } from "./proxy-setup.js";
 export const CADDY_NEXT = "Optional Caddy password resets: run openclaw family access caddy to check or configure the bundled provider.";
 export function hasCaddyOptions(opts) {
@@ -18,11 +18,11 @@ async function readPassword() {
             return;
     }
     const password = input.replace(/\r?\n$/, "");
-    return validCaddyPassword(password) ? password : undefined;
+    return validProxyPassword(password) ? password : undefined;
 }
 /** Preview is read-only even when every preflight succeeds; applying a reset is separate. */
-export async function manageCaddy(opts, host, write, probe, platform) {
-    const gateway = host && typeof host === "object" && "gateway" in host ? host.gateway : undefined;
+export async function manageCaddy(opts, host, write, probe, platform, gatewayOverride) {
+    const gateway = gatewayOverride ?? (host && typeof host === "object" && "gateway" in host ? host.gateway : undefined);
     const mode = detectAccess(gateway).mode;
     const fail = (message) => { write(message); return 1; };
     const explicit = opts.caddyfile !== undefined || opts.caddyContainer !== undefined || opts.containerCaddyfile !== undefined;

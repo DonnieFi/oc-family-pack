@@ -14,11 +14,7 @@ export function canResetProxyPassword(config, client) {
 export function configuredProxyPasswordReset(path = process.env.OPENCLAW_FAMILY_PASSWORD_HELPER) {
     if (!path || !isAbsolute(path))
         return undefined;
-    return (login, password, mayWrite) => new Promise((resolve) => {
-        if (mayWrite && !mayWrite()) {
-            resolve(false);
-            return;
-        }
+    return (login, password) => new Promise((resolve) => {
         const child = spawn(path, [], {
             env: { PATH: "/usr/local/bin:/usr/bin:/bin" },
             stdio: ["pipe", "ignore", "ignore"],
@@ -46,7 +42,7 @@ export function proxyPasswordMethod(config, reset) {
             Object.keys(params).length !== 3 || typeof params.memberId !== "string" ||
             typeof params.expectedLogin !== "string" || typeof params.password !== "string" ||
             !validProxyPassword(params.password)) {
-            fail("Use a password with at least 12 characters, at most 72 UTF-8 bytes, and no control characters.");
+            fail("Use a password with at least 12 characters, at most 72 UTF-8 bytes, and no surrounding whitespace or control characters.");
             return;
         }
         const { memberId, password } = params;
@@ -62,12 +58,7 @@ export function proxyPasswordMethod(config, reset) {
         busy = true;
         let ok = false;
         try {
-            const mayWrite = () => {
-                const latest = config();
-                return hasCurrentClientAuthority?.() === true && canResetProxyPassword(latest, client) &&
-                    latest.members.some(member => member.id === memberId && member.profileId === login);
-            };
-            ok = await reset(login, password, mayWrite);
+            ok = await reset(login, password);
         }
         catch {
             // A provider may include credentials in its error. Never return or log it.

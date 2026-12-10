@@ -243,7 +243,7 @@ const plugin = defineFeaturePlugin({
     const directoryRaw = () => latestRaw;
     const caddy = config.caddyPasswordReset;
     const resetProxyPassword = caddy
-      ? (login: string, password: string, mayWrite?: () => boolean) => resetCaddyPassword(caddy, login, password, mayWrite)
+      ? (login: string, password: string) => resetCaddyPassword(caddy, login, password)
       : configuredProxyPasswordReset();
     api.registerGatewayMethod(DIRECTORY_METHOD, directoryMethod(directoryConfig, directoryRaw, resetProxyPassword !== undefined), { scope: "operator.write" });
     if (resetProxyPassword !== undefined) {

@@ -403,3 +403,31 @@ test("haUserId and speakerId validate shape and enforce uniqueness", () => {
     /same voice speaker id/,
   );
 });
+
+test("caddyPasswordReset validates native and Docker paths and rejects incomplete shapes", () => {
+  assert.deepEqual(
+    parseConfig({ caddyPasswordReset: { caddyfile: "/etc/caddy/../caddy/Caddyfile" } }).caddyPasswordReset,
+    { caddyfile: "/etc/caddy/Caddyfile" },
+  );
+  assert.deepEqual(
+    parseConfig({
+      caddyPasswordReset: {
+        caddyfile: "/srv/caddy/Caddyfile",
+        container: "household-proxy",
+        containerCaddyfile: "/etc/caddy/./Caddyfile",
+      },
+    }).caddyPasswordReset,
+    { caddyfile: "/srv/caddy/Caddyfile", container: "household-proxy", containerCaddyfile: "/etc/caddy/Caddyfile" },
+  );
+  for (const bad of [
+    { caddyfile: "relative/Caddyfile" },
+    { caddyfile: "/etc/caddy/Caddyfile\n" },
+    { caddyfile: "/etc/caddy/Caddyfile", container: "household-proxy" },
+    { caddyfile: "/etc/caddy/Caddyfile", containerCaddyfile: "/etc/caddy/Caddyfile" },
+    { caddyfile: "/etc/caddy/Caddyfile", container: "-bad", containerCaddyfile: "/etc/caddy/Caddyfile" },
+    { caddyfile: "/etc/caddy/Caddyfile", container: "proxy", containerCaddyfile: "etc/caddy/Caddyfile" },
+    { caddyfile: "/etc/caddy/Caddyfile", extra: true },
+  ]) {
+    assert.throws(() => parseConfig({ caddyPasswordReset: bad }), /caddyPasswordReset/, JSON.stringify(bad));
+  }
+});

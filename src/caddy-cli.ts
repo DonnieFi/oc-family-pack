@@ -1,7 +1,7 @@
 import { parseConfig } from "./config.ts";
 import { accessModeFor, detectAccess } from "./access.ts";
 import { familyConfig } from "./setup.ts";
-import { parseCaddyResetOptions, probeCaddyReset, resetCaddyPassword, validCaddyPassword } from "./caddy-password.ts";
+import { parseCaddyResetOptions, probeCaddyReset, resetCaddyPassword, validProxyPassword } from "./caddy-password.ts";
 import { describeCaddy, type CaddyProbe } from "./proxy-setup.ts";
 
 export type CaddyCliOptions = {
@@ -29,12 +29,12 @@ async function readPassword(): Promise<string | undefined> {
     if (Buffer.byteLength(input) > 256) return;
   }
   const password = input.replace(/\r?\n$/, "");
-  return validCaddyPassword(password) ? password : undefined;
+  return validProxyPassword(password) ? password : undefined;
 }
 
 /** Preview is read-only even when every preflight succeeds; applying a reset is separate. */
-export async function manageCaddy(opts: CaddyCliOptions, host: unknown, write: (text: string) => void, probe: () => Promise<CaddyProbe>, platform?: NodeJS.Platform): Promise<number> {
-  const gateway = host && typeof host === "object" && "gateway" in host ? host.gateway : undefined;
+export async function manageCaddy(opts: CaddyCliOptions, host: unknown, write: (text: string) => void, probe: () => Promise<CaddyProbe>, platform?: NodeJS.Platform, gatewayOverride?: unknown): Promise<number> {
+  const gateway = gatewayOverride ?? (host && typeof host === "object" && "gateway" in host ? host.gateway : undefined);
   const mode = detectAccess(gateway).mode;
   const fail = (message: string) => { write(message); return 1; };
   const explicit = opts.caddyfile !== undefined || opts.caddyContainer !== undefined || opts.containerCaddyfile !== undefined;

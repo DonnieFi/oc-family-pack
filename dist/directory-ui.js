@@ -71,8 +71,8 @@ function proxyPasswordForm(host, memberId, expectedLogin) {
         if (submit.disabled || document.location?.protocol !== "https:")
             return;
         if (Array.from(input.value).length < 12 || new TextEncoder().encode(input.value).length > 72 ||
-            /[\u0000-\u001f\u007f]/u.test(input.value)) {
-            status.textContent = "Use at least 12 characters, at most 72 UTF-8 bytes, and no control characters.";
+            input.value !== input.value.trim() || /[\u0000-\u001f\u007f]/u.test(input.value)) {
+            status.textContent = "Use at least 12 characters, at most 72 UTF-8 bytes, and no surrounding whitespace or control characters.";
             return;
         }
         const password = input.value;
