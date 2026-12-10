@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import { LINK_MAX, MAX_CALENDARS, MAX_MEMBERS } from "./contract.js";
 import { ruleShadows } from "./audience.js";
+import { parseCaddyResetOptions } from "./caddy-password.js";
 const ROLES = ["parent", "kid", "guest"];
 const KINDS = ["personal", "shared", "school"];
 const WRITE_MODES = ["on", "confirm", "off"];
@@ -31,6 +32,11 @@ const MacInput = Type.String({ minLength: 1, maxLength: 64 });
 export const ConfigSchema = Type.Object({
     demo: Type.Optional(Type.Boolean({ default: false })),
     accessMode: Type.Optional(Type.Union([Type.Literal("solo"), Type.Literal("lan")])),
+    caddyPasswordReset: Type.Optional(Type.Object({
+        caddyfile: Type.String({ minLength: 1, maxLength: 1024 }),
+        container: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+        containerCaddyfile: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+    }, { additionalProperties: false })),
     timezone: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
     location: Type.Optional(Type.Object({
         lat: Type.Number({ minimum: -90, maximum: 90 }),
@@ -759,6 +765,10 @@ export function parseConfig(raw) {
         throw new ConfigError("showSchool", "must be true or false");
     }
     const demo = value.demo === true;
+    const caddyPasswordReset = parseCaddyResetOptions(value.caddyPasswordReset);
+    if (value.caddyPasswordReset !== undefined && !caddyPasswordReset) {
+        throw new ConfigError("caddyPasswordReset", "use an absolute Caddyfile path; Docker also requires a container name and absolute in-container Caddyfile path");
+    }
     const rawMembers = list(value.members, "members");
     const members = rawMembers.map(member);
     // Ids and logins are already lowercased, so "Riley" and "riley" collide here.
@@ -793,6 +803,7 @@ export function parseConfig(raw) {
         demo,
         ...(value.showSchool === undefined ? {} : { showSchool: value.showSchool }),
         ...(value.accessMode === undefined ? {} : { accessMode: oneOf(value.accessMode, "accessMode", ["solo", "lan"]) }),
+        ...(caddyPasswordReset === undefined ? {} : { caddyPasswordReset }),
         ...(calendarCacheMinutes === undefined ? {} : { calendarCacheMinutes }),
         gogPath: value.gogPath === undefined ? "gog" : text(value.gogPath, "gogPath"),
         writes: value.writes === undefined ? "confirm" : oneOf(value.writes, "writes", WRITE_MODES),

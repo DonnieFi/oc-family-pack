@@ -140,6 +140,8 @@ export type Config = {
   agentId?: string;
   /** `lan` treats a paired device token as a guest; `solo` keeps the shared-owner model. */
   accessMode?: "solo" | "lan";
+  /** Operator-selected Caddyfile for the bundled reset provider. Off by default. */
+  caddyPasswordReset?: { caddyfile: string; container?: string; containerCaddyfile?: string };
   /** The channels key the daily and weekly briefs post to; briefs are off without it. Channel reminders use it too. */
   summaryChannel?: string;
   /** Minutes before an event to remind its owners. Empty sends nothing. Omitted means 15. */

@@ -38,7 +38,7 @@ cp "$(openclaw config file).before-lan" "$(openclaw config file)" && openclaw ga
 
 ## 4. Proxy
 
-Save the printed Caddyfile. Replace `LAN_ADDRESS` with this machine's address on your home network, like `192.168.1.20`. Use the same address in the Caddyfile and in `allowedOrigins`. If you add a port to the Caddyfile, add it to the origin too. Run `caddy hash-password` once for each person and paste each hash in place of its placeholder. Then load it:
+Save the printed Caddyfile. Replace `LAN_ADDRESS` with this machine's address on your home network, like `192.168.1.20`. Use the same address in the Caddyfile and in `allowedOrigins`. If you add a port to the Caddyfile, add it to the origin too. Run `caddy hash-password --algorithm bcrypt` once for each person and paste each hash in place of its placeholder. Then load it:
 
 ```sh
 caddy reload --config ./Caddyfile
@@ -131,11 +131,62 @@ Enable writes for the proof window, then have a kid change a shared event and co
 
 ### Optional: reset a proxy password from People
 
-The LAN proxy, not OpenClaw or the roster, owns these passwords. An operator can
-enable the People reset form by setting `OPENCLAW_FAMILY_PASSWORD_HELPER` in the
-**Gateway service environment** to an absolute path to a trusted executable,
-then restarting the Gateway. This option is off by default. It does not affect
-OpenClaw invites, the Gateway password, or Google/Discord sign-in.
+The LAN proxy owns these passwords. Family Pack ships a Caddy reset provider;
+there is no separate script to build or install. Resets are off by default.
+They do not affect OpenClaw invites, the Gateway password, or Google/Discord
+sign-in. **No Caddy?** Keep resets off, or use the external-provider option
+below. Solo mode, another proxy, and unmodified LAN installs keep working.
+
+Run `openclaw family setup --caddy` or `openclaw family access caddy` for a
+read-only check; neither installs or reconfigures Caddy. For a compatible
+existing Caddy installation, run one of these from the Gateway host:
+
+```sh
+# Native Caddy, running under the Gateway user with its private reload address:
+openclaw family access caddy --caddyfile /absolute/path/to/Caddyfile --enable-resets
+
+# Existing local Docker Caddy, using a directory bind mount:
+openclaw family access caddy --caddyfile /absolute/path/to/Caddyfile \
+  --caddy-container household-proxy --container-caddyfile /etc/caddy/Caddyfile \
+  --enable-resets
+```
+
+You can also use `openclaw family setup --caddy` with those same file,
+container and enable/disable flags. Both commands check the Caddyfile and
+roster and print a reviewable Gateway config patch. Apply the printed JSON
+through OpenClaw’s config workflow to actually enable the provider. `openclaw family access caddy --disable-resets`
+prints how to remove that setting. To install missing Caddy, use its official
+installation guide (or the explicitly confirmed Windows install above). The
+bundled reset provider needs a Unix host; an operator-provided adapter can
+cover other arrangements.
+
+Use a dedicated, standalone Household LAN Caddyfile, owned by the Gateway
+user (mode `0600`), in a directory that user can write. Use inline `basic_auth`
+entries without imports and keep the Caddy admin endpoint on private loopback.
+The Caddyfile must match Caddy’s running config. **Do not use `caddy run --watch`
+or automation that reloads the file whenever it changes.** A watcher can bypass
+Caddy’s conditional update. Avoid concurrent changes to the file or proxy
+during a reset. Docker needs
+`curl` inside the Caddy container, and must already be locally accessible to the Gateway user;
+do not add Docker access just to enable resets. Mount the **directory that
+contains the Caddyfile** (e.g. `/path/to/caddy:/etc/caddy:ro`), not the file
+itself. Docker pins single-file mounts to the old inode when a file is replaced.
+If migrating, back up the existing config and recreate Caddy with the directory
+mount during a maintenance window, preserving its image, network, data, and
+config volumes. Verify all existing logins before opting in. Family Pack refuses
+single-file mounts instead of editing credentials in place.
+
+A host operator can also run `openclaw family access caddy --reset-login LOGIN
+--confirm-reset` on the configured Gateway host, piping the new password on
+stdin from a secure prompt. Never pass it as a command argument. The provider
+accepts only existing roster accounts and rejects surrounding whitespace in
+passwords. It compares the file to the running config and sends the checked
+one-account change to Caddy with an `If-Match` condition. Only after verifying
+activation does it atomically replace the file. A rejected conditional update
+leaves the original file in place. If the result cannot be verified, the
+provider keeps private recovery material under `Caddyfile.oc-family-pack-lock`.
+Verify both the active config and the login before recovering; do not remove
+the lock or recovery files blindly.
 
 Only a named roster parent with the Gateway's `operator.admin` scope can reset
 an existing saved proxy login. The parent opens **People → Sign-in & linked
@@ -145,9 +196,11 @@ trusted HTTPS Household LAN URL. A reset does not revoke existing OpenClaw
 connections or device tokens; verify the next sign-in in a fresh browser
 profile and handle device revocation separately if needed.
 
-The executable is an identity-provider adapter installed and audited by the
-operator. Family Pack does not install one, connect to the Caddy admin API, or
-grant Docker access. The adapter is called without arguments and with a
+For another proxy, set `OPENCLAW_FAMILY_PASSWORD_HELPER` in the **Gateway
+service environment** to the absolute path of an operator-installed trusted
+adapter and restart the Gateway. This legacy option is used only when the
+bundled Caddy provider is not configured. Family Pack does not grant proxy
+admin or Docker access. The adapter is called without arguments and with a
 minimal `PATH`. It receives a single JSON object (`login` and `password`)
 on stdin, followed by a newline and EOF. It must enforce its own allowlist,
 find exactly one existing account, hash the password according to the proxy's

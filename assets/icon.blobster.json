@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "family-pack-blobster",
+  "name": "Family Pack Blobster",
+  "description": "A coral Blobster in a navy hoodie with an amber house-and-heart badge.",
+  "palette": {
+    "shell": "#FA704D",
+    "claw": "#E95141",
+    "glint": "#FFF2D0"
+  },
+  "layers": {
+    "back": "",
+    "left_prop": "",
+    "right_prop": "",
+    "shell_overlay": "<path d=\"M13 61 Q24 50 38 51 Q60 64 82 51 Q96 50 107 61 L107 109 H13 Z\" fill=\"#23466D\"/><path d=\"M25 55 Q36 51 43 57 Q60 68 77 57 Q84 51 95 55\" fill=\"none\" stroke=\"#52779B\" stroke-width=\"3.5\" stroke-linecap=\"round\"/><path d=\"M37 75 L58.5 58 Q60 57 61.5 58 L83 75 Q85 77 82 78 H77 V92 Q77 94 75 94 H45 Q43 94 43 92 V78 H38 Q35 77 37 75 Z\" fill=\"#FFC064\"/><path d=\"M60 87 C57 85 50 80 50 76 C50 71 56 70 60 74 C64 70 70 71 70 76 C70 80 63 85 60 87 Z\" fill=\"#23466D\"/>",
+    "accessory": "<path d=\"M53 43 Q60 50 67 43\" fill=\"none\" stroke=\"#683032\" stroke-width=\"3.5\" stroke-linecap=\"round\"/>"
+  }
+}

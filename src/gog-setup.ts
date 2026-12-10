@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { request as httpsRequest } from "node:https";
 import { promisify } from "node:util";
 import { runAccess, type GatewayUserProfile } from "./access.ts";
+import { CADDY_NEXT, hasCaddyOptions, manageCaddy, type CaddyCliOptions } from "./caddy-cli.ts";
 import { describeCaddy, installCaddy, probeCaddy, verifyProxy, type ProxyHttpCheck, type ProxyRunner } from "./proxy-setup.ts";
 import { readGuideCheckpoint, runGuide, type GuideCheckpoint, type GuideState } from "./setup-guide.ts";
 import { familyConfig, hostAgents, planSetup, setupSteps } from "./setup.ts";
@@ -371,19 +372,35 @@ export function registerFamilyCli(
   family
     .command("access")
     .description("Report the household sign-in mode, check roles, or print the setup for one")
-    .argument("[mode]", "solo, lan, role, check, or guest-preset")
+    .argument("[mode]", "solo, lan, role, check, guest-preset, or caddy")
     .argument("[names...]", "People with no role flag, or NAME=ROLE pairs for role")
     .option("--parent <name...>", "Parents: full access and every session")
     .option("--kid <name...>", "Kids: read, and write their own sessions")
     .option("--guest <name...>", "Guests: read only")
     .option("--install-caddy", "Offer an explicitly confirmed Windows Caddy installation")
     .option("--confirm-install", "Approve the Caddy installation with winget")
+    .option("--caddyfile <path>", "Absolute host Caddyfile path for access caddy")
+    .option("--caddy-container <name>", "Use an existing Docker Caddy container")
+    .option("--container-caddyfile <path>", "Absolute Caddyfile path inside the container")
+    .option("--enable-resets", "Preflight Caddy and print the opt-in Gateway config patch; does not apply it")
+    .option("--disable-resets", "Print the command to remove the built-in provider setting")
+    .option("--reset-login <login>", "Rotate a saved roster login through the configured Caddy provider; password on stdin")
+    .option("--confirm-reset", "Apply the selected Caddy password reset")
     .option("--verify-proxy", "Check HTTPS and one proxy login without changing Gateway config")
     .option("--proxy-url <url>", "HTTPS origin to verify")
     .option("--proxy-user <username>", "Username to verify; password is read from OPENCLAW_FAMILY_PROXY_PASSWORD")
     .option("--proxy-ca <path>", "Path to the proxy's public CA certificate")
-    .action(async (mode: string | undefined, names: string[] | undefined, opts: AccessOptions) => {
+    .action(async (mode: string | undefined, names: string[] | undefined, opts: AccessOptions & CaddyCliOptions) => {
       const proxyRun = deps.proxyRun ?? ((file, args) => execFileAsync(file, args, { timeout: file === "winget.exe" ? 180_000 : 5_000, maxBuffer: 1024 * 1024 }));
+      if (mode === "caddy" || hasCaddyOptions(opts)) {
+        if (mode !== "caddy" || names?.length || opts.parent || opts.kid || opts.guest || opts.verifyProxy || opts.installCaddy || opts.confirmInstall) {
+          write("Use the Caddy options with openclaw family access caddy, separately from LAN installation or proxy verification.");
+          process.exitCode = 1;
+          return;
+        }
+        process.exitCode = await manageCaddy(opts, deps.host, write, () => probeCaddy(proxyRun, deps.proxyPlatform), deps.proxyPlatform);
+        return;
+      }
       if (opts.verifyProxy) {
         if (mode !== "lan" || opts.installCaddy || opts.confirmInstall || !opts.proxyUrl || !opts.proxyUser || !opts.proxyCa || !process.env.OPENCLAW_FAMILY_PROXY_PASSWORD) {
           write("Use access lan --verify-proxy with --proxy-url, --proxy-user, --proxy-ca, and OPENCLAW_FAMILY_PROXY_PASSWORD; no configuration is changed.");
@@ -443,7 +460,7 @@ export function registerFamilyCli(
       );
       const caddy = mode === "lan" && result.ok ? await probeCaddy(proxyRun, deps.proxyPlatform) : undefined;
       const gatewayAuth = isRecord(gateway) && isRecord(gateway.auth) ? gateway.auth : undefined;
-      write(result.text + (caddy ? `\n\nProxy availability: ${describeCaddy(caddy, deps.proxyPlatform, gatewayAuth?.mode === "trusted-proxy")}` : ""));
+      write(result.text + (caddy ? `\n\nProxy availability: ${describeCaddy(caddy, deps.proxyPlatform, gatewayAuth?.mode === "trusted-proxy")}\n${CADDY_NEXT}` : ""));
       process.exitCode = result.ok ? 0 : 1;
     });
   family
@@ -456,11 +473,27 @@ export function registerFamilyCli(
     .option("--email <name=address...>", "Email addresses, like riley=riley@example.com")
     .option("--agent <id>", "Household agent id for briefs and kid/guest chat")
     .option("--materialize-ids", "Print a patch that writes the member and device ids this config already uses")
+    .option("--caddy", "Check or preview optional Caddy password-reset setup without changing settings")
+    .option("--caddyfile <path>", "Absolute host Caddyfile for the read-only Caddy setup check")
+    .option("--caddy-container <name>", "Use an existing Docker Caddy container")
+    .option("--container-caddyfile <path>", "Absolute Caddyfile path inside the container")
+    .option("--enable-resets", "Preflight Caddy and print the opt-in Gateway config patch")
+    .option("--disable-resets", "Print the command to remove the built-in provider setting")
     .option("--guide", "Plan remaining steps and remember answers; does not apply config")
     .option("--dry-run", "With --guide, preview without saving answers")
     .option("--noninteractive", "With --guide, print the checklist instead of asking")
     .option("--answer <choice...>", "Answers for --guide, in order: yes, no, back, skip, or cancel")
-    .action(async (opts: AccessOptions & { discord?: string[]; email?: string[]; agent?: string; materializeIds?: boolean; guide?: boolean; dryRun?: boolean; noninteractive?: boolean; answer?: string[] }) => {
+    .action(async (opts: AccessOptions & CaddyCliOptions & { discord?: string[]; email?: string[]; agent?: string; materializeIds?: boolean; caddy?: boolean; guide?: boolean; dryRun?: boolean; noninteractive?: boolean; answer?: string[] }) => {
+      if (opts.caddy === true || hasCaddyOptions(opts)) {
+        if (opts.caddy !== true || opts.guide === true || opts.parent || opts.kid || opts.guest || opts.materializeIds || opts.discord || opts.email || opts.agent) {
+          write("Use setup --caddy separately from roster edits and the guided setup.");
+          process.exitCode = 1;
+          return;
+        }
+        const run = deps.proxyRun ?? ((file, args) => execFileAsync(file, args, { timeout: 5_000, maxBuffer: 1024 * 1024 }));
+        process.exitCode = await manageCaddy(opts, deps.host, write, () => probeCaddy(run, deps.proxyPlatform), deps.proxyPlatform);
+        return;
+      }
       const gog = await diagnoseGog(deps.run, deps.gogPath ? { gogPath: deps.gogPath } : {});
       const zone = deps.hostZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
       const result = planSetup(

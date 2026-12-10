@@ -6,7 +6,7 @@
 
 **The household week in the [OpenClaw](https://github.com/openclaw/openclaw) Control UI: calendars, the day's weather, and a chat with any of your agents.**
 
-Version 0.4.0 — safer approval routing, optional proxy password resets, and Home Assistant voice identity.
+Version 0.4.1 — bundled Caddy password resets, safer approval routing, and Home Assistant voice identity.
 
 [![Version](https://img.shields.io/github/package-json/v/DonnieFi/oc-family-pack?label=version&color=e08a3a)](package.json)
 [![Status](https://img.shields.io/badge/status-0.4.0-orange)](CHANGELOG.md)
@@ -29,7 +29,7 @@ Version 0.4.0 — safer approval routing, optional proxy password resets, and Ho
 
 Family Pack is an OpenClaw **feature plugin** (`oc-family-pack`) for a household. It adds a **Family** page and **People** directory to the Control UI, a **Today** widget on the dashboard, and family tools for your agents. You see the week you are allowed to see, ask what is on, and change a calendar when the rules below allow it.
 
-Version 0.4.0 adds **optional proxy password resets from People**, safer household Discord approval setup, and optional Home Assistant voice identity. Password resets require an operator-installed trusted proxy helper and are disabled by default; see [Household LAN](HOUSEHOLD-LAN.md#optional-reset-a-proxy-password-from-people).
+Version 0.4.0 adds **optional proxy password resets from People**, safer household Discord approval setup, and optional Home Assistant voice identity. Password resets are disabled by default; 0.4.1 bundles a Caddy provider with a read-only setup check and keeps custom proxy adapters optional; see [Household LAN](HOUSEHOLD-LAN.md#optional-reset-a-proxy-password-from-people).
 
 It retains the **deeper integration with OpenClaw Multiplayer** introduced in 0.3.0: parents can link household roster cards directly to native OpenClaw profiles from **People** (with live reload, unique match hints, and native online presence dots), session-only roles can read the Family week and Today without broad read scopes, and `openclaw family access` previews native **Household Guest** and invite-only **`household-parent`** presets with account-aware DM isolation and sandbox tool denials.
 

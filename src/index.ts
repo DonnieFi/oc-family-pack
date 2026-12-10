@@ -23,6 +23,7 @@ import { SET_REMINDER_MODE_TOOL, SetReminderModeSchema, reminderTool, startRemin
 import { FAMILY_CONTACT_TOOL, FamilyContactSchema, contactAuthority, familyContact } from "./contact.ts";
 import { DIRECTORY_METHOD, DIRECTORY_PREVIEW_METHOD, PROXY_PASSWORD_METHOD } from "./directory-contract.ts";
 import { configuredProxyPasswordReset, proxyPasswordMethod } from "./proxy-password.ts";
+import { resetCaddyPassword } from "./caddy-password.ts";
 import { directoryMethod, directoryPreviewMethod } from "./directory-method.ts";
 import { TODAY_HOME_METHOD } from "./today-home.ts";
 import { todayHomeMethod } from "./today-home-method.ts";
@@ -240,7 +241,10 @@ const plugin = defineFeaturePlugin({
     let latestConfig = config;
     const directoryConfig = () => latestConfig;
     const directoryRaw = () => latestRaw;
-    const resetProxyPassword = configuredProxyPasswordReset();
+    const caddy = config.caddyPasswordReset;
+    const resetProxyPassword = caddy
+      ? (login: string, password: string, mayWrite?: () => boolean) => resetCaddyPassword(caddy, login, password, mayWrite)
+      : configuredProxyPasswordReset();
     api.registerGatewayMethod(DIRECTORY_METHOD, directoryMethod(directoryConfig, directoryRaw, resetProxyPassword !== undefined), { scope: "operator.write" });
     if (resetProxyPassword !== undefined) {
       api.registerGatewayMethod(PROXY_PASSWORD_METHOD, proxyPasswordMethod(directoryConfig, resetProxyPassword), { scope: "operator.admin" });

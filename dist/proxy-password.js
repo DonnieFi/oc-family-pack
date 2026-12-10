@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
+import { validProxyPassword } from "./caddy-password.js";
 import { memberForViewer } from "./visibility.js";
 import { viewerOf } from "./week-method.js";
 export function canResetProxyPassword(config, client) {
@@ -13,7 +14,11 @@ export function canResetProxyPassword(config, client) {
 export function configuredProxyPasswordReset(path = process.env.OPENCLAW_FAMILY_PASSWORD_HELPER) {
     if (!path || !isAbsolute(path))
         return undefined;
-    return (login, password) => new Promise((resolve) => {
+    return (login, password, mayWrite) => new Promise((resolve) => {
+        if (mayWrite && !mayWrite()) {
+            resolve(false);
+            return;
+        }
         const child = spawn(path, [], {
             env: { PATH: "/usr/local/bin:/usr/bin:/bin" },
             stdio: ["pipe", "ignore", "ignore"],
@@ -40,12 +45,12 @@ export function proxyPasswordMethod(config, reset) {
         if (!params || typeof params !== "object" || Array.isArray(params) ||
             Object.keys(params).length !== 3 || typeof params.memberId !== "string" ||
             typeof params.expectedLogin !== "string" || typeof params.password !== "string" ||
-            Array.from(params.password).length < 12 || Buffer.byteLength(params.password, "utf8") > 72 ||
-            /[\u0000-\u001f\u007f]/u.test(params.password)) {
+            !validProxyPassword(params.password)) {
             fail("Use a password with at least 12 characters, at most 72 UTF-8 bytes, and no control characters.");
             return;
         }
-        const login = current.members.find((member) => member.id === params.memberId)?.profileId;
+        const { memberId, password } = params;
+        const login = current.members.find((member) => member.id === memberId)?.profileId;
         if (!login || login !== params.expectedLogin) {
             fail("The saved login changed or is missing. Reload People and try again.");
             return;
@@ -57,7 +62,12 @@ export function proxyPasswordMethod(config, reset) {
         busy = true;
         let ok = false;
         try {
-            ok = await reset(login, params.password);
+            const mayWrite = () => {
+                const latest = config();
+                return hasCurrentClientAuthority?.() === true && canResetProxyPassword(latest, client) &&
+                    latest.members.some(member => member.id === memberId && member.profileId === login);
+            };
+            ok = await reset(login, password, mayWrite);
         }
         catch {
             // A provider may include credentials in its error. Never return or log it.

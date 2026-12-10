@@ -311,3 +311,95 @@ test("LAN access detects a proxy without assuming it is configured; installation
   assert.equal(calls.some((call) => call.startsWith("winget.exe")), false);
   process.exitCode = previous;
 });
+
+test("Caddy status works without Caddy and only probes the executable version", async () => {
+  const lines: string[] = [];
+  const calls: string[] = [];
+  const { program, actions } = fakeProgram();
+  registerFamilyCli(program, {
+    run: async () => assert.fail("Caddy status must not call gog"),
+    proxyPlatform: "linux",
+    proxyRun: async (file, args) => {
+      calls.push([file, ...args].join(" "));
+      throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    },
+    write: (line) => lines.push(line),
+  });
+  const previous = process.exitCode;
+  try {
+    await actions.get("setup")!({ caddy: true });
+    assert.equal(process.exitCode, 0);
+    await actions.get("access")!("caddy", [], {});
+    assert.equal(process.exitCode, 0);
+    assert.deepEqual(calls, ["caddy version", "caddy version"]);
+    assert.equal(lines.length, 2);
+    for (const line of lines) {
+      assert.match(line, /Caddy was not found/);
+      assert.match(line, /Solo or non-Caddy households need no changes/);
+    }
+  } finally { process.exitCode = previous; }
+});
+
+test("Caddy setup rejects mixed actions, and opt-out only prints instructions", async () => {
+  const lines: string[] = [];
+  const { program, actions } = fakeProgram();
+  registerFamilyCli(program, {
+    run: async () => assert.fail("must not call gog"),
+    proxyRun: async () => assert.fail("must not call Caddy"),
+    write: (line) => lines.push(line),
+  });
+  const setup = actions.get("setup")!;
+  const previous = process.exitCode;
+  try {
+    await setup({ caddy: true, parent: ["alex"] });
+    assert.equal(process.exitCode, 1);
+    assert.match(lines.pop()!, /separately from roster edits/);
+    await setup({ caddy: true, caddyfile: "/example/Caddyfile", caddyContainer: "household-proxy" });
+    assert.equal(process.exitCode, 1);
+    assert.match(lines.pop()!, /Docker also needs --caddy-container and --container-caddyfile/);
+    await setup({ caddy: true, enableResets: true, disableResets: true });
+    assert.equal(process.exitCode, 1);
+    assert.match(lines.pop()!, /Choose one Caddy action/);
+    await setup({ caddy: true, disableResets: true });
+    assert.equal(process.exitCode, 0);
+    assert.match(lines.pop()!, /openclaw config unset plugins\.entries\.oc-family-pack\.config\.caddyPasswordReset.*Nothing was changed/);
+  } finally { process.exitCode = previous; }
+});
+
+test("Caddy access refuses a reset without an exact saved login and confirmation", async () => {
+  const lines: string[] = [];
+  const { program, actions } = fakeProgram();
+  const config = {
+    caddyPasswordReset: { caddyfile: "/example/Caddyfile" },
+    members: [{ id: "alex", profileId: "alex", name: "Alex", role: "parent" }],
+  };
+  const host = {
+    gateway: { auth: { mode: "trusted-proxy" } },
+    plugins: { entries: { "oc-family-pack": { config } } },
+  };
+  registerFamilyCli(program, {
+    host,
+    run: async () => assert.fail("must not call gog"),
+    proxyRun: async () => assert.fail("must not probe Caddy"),
+    write: (line) => lines.push(line),
+  });
+  const access = actions.get("access")!;
+  const previous = process.exitCode;
+  try {
+    for (const opts of [
+      { resetLogin: "alex" },
+      { resetLogin: "Alex", confirmReset: true },
+      { resetLogin: "alex", confirmReset: true, caddyfile: "/example/alternate" },
+    ]) {
+      await access("caddy", [], opts);
+      assert.equal(process.exitCode, 1);
+      assert.match(lines.pop()!, /exact saved roster login.*No reset attempted/);
+    }
+    const solo = { ...host, plugins: { entries: { "oc-family-pack": { config: { ...config, accessMode: "solo" } } } } };
+    const cli = fakeProgram();
+    registerFamilyCli(cli.program, { host: solo, run: async () => assert.fail("must not call gog"), write: line => lines.push(line) });
+    await cli.actions.get("access")!("caddy", [], { enableResets: true });
+    assert.equal(process.exitCode, 1);
+    assert.match(lines.pop()!, /require non-demo Household LAN/);
+  } finally { process.exitCode = previous; }
+});

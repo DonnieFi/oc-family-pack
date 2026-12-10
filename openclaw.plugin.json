@@ -2,7 +2,7 @@
   "id": "oc-family-pack",
   "name": "Family",
   "description": "A calm family week in the Control UI: shared calendars, today's highlights, weather, briefs, and chat with your agents.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "categories": [
     "scheduling"
   ],
@@ -168,6 +168,30 @@
             "const": "lan"
           }
         ]
+      },
+      "caddyPasswordReset": {
+        "type": "object",
+        "required": [
+          "caddyfile"
+        ],
+        "properties": {
+          "caddyfile": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "container": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "containerCaddyfile": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "additionalProperties": false
       },
       "timezone": {
         "type": "string",
