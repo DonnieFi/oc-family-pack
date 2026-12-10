@@ -273,7 +273,7 @@ function caddyfile(list, port) {
     return [
         `${SITE} {`,
         "\ttls internal",
-        "\tbasic_auth {",
+        "\tbasic_auth bcrypt {",
         ...list.map((person) => `\t\t${person.name} HASH_${person.name}`),
         "\t}",
         "\trespond /__openclaw_family_proxy_check 204",

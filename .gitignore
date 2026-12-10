@@ -19,6 +19,10 @@
 !/scripts/
 !/src/
 !/dist/
+!/assets/
+/assets/*
+!/assets/icon.png
+!/assets/icon.blobster.json
 !/skills/
 !/AGENTS.md
 !/.agents/

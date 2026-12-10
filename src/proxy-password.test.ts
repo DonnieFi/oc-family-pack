@@ -43,6 +43,8 @@ test("reset fails closed without current named parent admin authority and a matc
   await method({ ...base, params: { ...params, expectedLogin: "other@example.test" } });
   await method({ ...base, params: { ...params, password: "⬡".repeat(25) } });
   await method({ ...base, params: { ...params, password: "missing\nnewline?" } });
+  await method({ ...base, params: { ...params, password: " leading-space-pass" } });
+  await method({ ...base, params: { ...params, password: "trailing-space-pass " } });
   await proxyPasswordMethod(() => ({ ...config, demo: true }), async () => { calls++; return true; })(base);
   await proxyPasswordMethod(() => ({ ...config, accessMode: "solo" }), async () => { calls++; return true; })(base);
   assert.equal(calls, 0);

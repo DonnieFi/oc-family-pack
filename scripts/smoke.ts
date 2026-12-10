@@ -817,16 +817,15 @@ async function main(): Promise<void> {
   // install links `openclaw` instead, and discovery does not follow the link.
   const sourceDir = join(workDir, "source");
   await stagePlugin(sourceDir);
-  let buildNodePath: string | undefined;
+  // Validation rechecks the compiled UI even on the pinned host. Make only
+  // esbuild available to those commands, not to the staged runtime install.
+  const buildNodePath = join(workDir, "build-deps");
+  mkdirSync(buildNodePath, { recursive: true });
+  for (const dep of ["esbuild", "@esbuild"]) {
+    const from = join(ROOT, "node_modules", dep);
+    if (existsSync(from)) cpSync(from, join(buildNodePath, dep), { recursive: true });
+  }
   if (allowTested && hostRelease !== pkg.openclaw.build.openclawVersion) {
-    // Expose only esbuild (never devDependencies' pinned openclaw) so the host
-    // rebuilds and validates the staged Control UI bundle with its own plugin-sdk.
-    buildNodePath = join(workDir, "build-deps");
-    mkdirSync(buildNodePath, { recursive: true });
-    for (const dep of ["esbuild", "@esbuild"]) {
-      const from = join(ROOT, "node_modules", dep);
-      if (existsSync(from)) cpSync(from, join(buildNodePath, dep), { recursive: true });
-    }
     await oc(["plugins", "build"], env, "manifest", { cwd: sourceDir, nodePath: buildNodePath });
     note(`rebuilt staged Control UI bundle in ${sourceDir} for tested host ${hostRelease} (working tree dist/ untouched)`, "manifest");
   }

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
 import type { GatewayRequestHandlerOptions } from "openclaw/plugin-sdk/gateway-runtime";
 import type { Config } from "./types.ts";
+import { validProxyPassword } from "./caddy-password.ts";
 import { memberForViewer } from "./visibility.ts";
 import { viewerOf } from "./week-method.ts";
 
@@ -48,12 +49,12 @@ export function proxyPasswordMethod(config: () => Config, reset: Reset) {
     if (!params || typeof params !== "object" || Array.isArray(params) ||
         Object.keys(params).length !== 3 || typeof params.memberId !== "string" ||
         typeof params.expectedLogin !== "string" || typeof params.password !== "string" ||
-        Array.from(params.password).length < 12 || Buffer.byteLength(params.password, "utf8") > 72 ||
-        /[\u0000-\u001f\u007f]/u.test(params.password)) {
-      fail("Use a password with at least 12 characters, at most 72 UTF-8 bytes, and no control characters.");
+        !validProxyPassword(params.password)) {
+      fail("Use a password with at least 12 characters, at most 72 UTF-8 bytes, and no surrounding whitespace or control characters.");
       return;
     }
-    const login = current.members.find((member) => member.id === params.memberId)?.profileId;
+    const { memberId, password } = params;
+    const login = current.members.find((member) => member.id === memberId)?.profileId;
     if (!login || login !== params.expectedLogin) {
       fail("The saved login changed or is missing. Reload People and try again.");
       return;
@@ -65,7 +66,7 @@ export function proxyPasswordMethod(config: () => Config, reset: Reset) {
     busy = true;
     let ok = false;
     try {
-      ok = await reset(login, params.password);
+      ok = await reset(login, password);
     } catch {
       // A provider may include credentials in its error. Never return or log it.
     } finally {

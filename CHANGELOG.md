@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 — 2026-12-09
+
+- Bundle a Caddy provider for the People password reset form. No separate helper is needed on compatible native Caddy or Docker installs. Existing accounts and configuration are not changed by the upgrade.
+- Add `family access caddy` options for read-only preflight, opt-in and opt-out previews, and explicitly confirmed CLI rotations. Solo and non-Caddy users can leave the feature off.
+- Compare the Caddyfile with the running configuration and conditionally replace one saved credential. Verify activation before updating the file, preserve recovery material if the outcome is uncertain, and refuse Docker single-file mounts.
+- Add a 3D Blobster icon to the ClawHub package.
+
 ## 0.4.0 — 2026-12-09
 
 Safer household approval routing, optional proxy password resets, and Home Assistant voice identity.
