@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { freshStore } from "../scripts/test-store.ts";
+import { test } from "node:test";
 import { parseConfig } from "./config.ts";
 import type { DeliveryOutcome, DeliveryTarget, DiscordMessage } from "./discord-delivery.ts";
 import type { Detail } from "./households.ts";
@@ -10,26 +8,6 @@ import { householdTick } from "./households.ts";
 import type { FamilyStore } from "./store.ts";
 import type { Config, ScheduleInput, ScheduleOutput } from "./types.ts";
 import { localTime } from "./week.ts";
-
-const DIST_STORE = new URL("../dist/store.js", import.meta.url);
-type OpenStore = (options: { stateDir: string }) => Promise<FamilyStore>;
-let openFamilyStore: OpenStore;
-const dirs: string[] = [];
-const stores: FamilyStore[] = [];
-before(async () => {
-  ({ openFamilyStore } = (await import(DIST_STORE.href)) as { openFamilyStore: OpenStore });
-});
-after(async () => {
-  for (const store of stores) await store.stop();
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-});
-async function freshStore(): Promise<FamilyStore> {
-  const dir = mkdtempSync(join(tmpdir(), "ocfp-household-"));
-  dirs.push(dir);
-  const store = await openFamilyStore({ stateDir: dir });
-  stores.push(store);
-  return store;
-}
 
 const TZ = "America/Halifax";
 const WED = "2026-10-14";
@@ -187,4 +165,16 @@ test("a calendar read that fails logs nothing", async () => {
   const { deps, calls } = rig(store, () => ({ error: "Calendar unavailable." }) satisfies ScheduleOutput, []);
   await householdTick(deps, at(WED, 7));
   assert.equal(calls.length, 0);
+});
+
+test("a parent demoted during the delivery check receives no morning brief", async () => {
+  const store = await freshStore();
+  const config = structuredClone(CONFIG);
+  const { deps, calls } = rig(store, () => dentist, [dentistDetail], () => SENT, config);
+  store.deliveryDone = async () => {
+    config.members = config.members.map(member => ({ ...member, role: "kid" }));
+    return false;
+  };
+  await householdTick(deps, at(WED, 7, 5));
+  assert.deepEqual(calls, []);
 });

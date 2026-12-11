@@ -212,7 +212,7 @@ test("Home Assistant voice callers and spoofed voice headers never bypass parent
   ];
   for (const ctx of voiceContexts) {
     const writeReq = resolveWriteRequester(voiceMembers, ctx);
-    assert.equal(writeReq.from, "tool");
+    assert.equal(writeReq.from, (ctx as { tool: { conversationReadOrigin?: string } }).tool.conversationReadOrigin === "direct-operator" ? "tool" : "voice");
     const readReq = resolveRequester(voiceMembers, ctx);
     assert.equal(readReq.from, "voice");
     for (const cal of [alexCal, rileyCal, familyCal]) {

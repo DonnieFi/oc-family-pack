@@ -72,7 +72,7 @@ test("configured alerts, briefs, and the garbage feed stay done, and a different
   assert.equal(result.text.split("\n").at(-1), "Everything is set up.");
 });
 
-test("one Discord channel already on the Gateway is the alerts channel to reuse", () => {
+test("setup never offers a work Discord channel as the family destination", () => {
   const listener = "333333333333333333";
   const result = planSetup(
     {
@@ -86,8 +86,8 @@ test("one Discord channel already on the Gateway is the alerts channel to reuse"
     "UTC",
   );
   assert.match(result.text, /^Alerts: To do$/m);
-  assert.match(result.text, /Reuse it as `family`/);
-  assert.match(result.text, new RegExp(listener));
+  assert.match(result.text, /CHANNEL_ID/);
+  assert.doesNotMatch(result.text, new RegExp(listener));
   assert.equal(result.text.includes("444444444444444444"), false);
   assert.match(result.text, /does not add a bot token/);
   assert.equal(result.ok, true);
@@ -165,7 +165,7 @@ test("in LAN mode a member missing from allowUsers can't sign in, and the step n
   assert.match(result.text, /^Members: To do$/m);
   assert.match(
     result.text,
-    /^Next: riley isn't in `allowUsers` yet, so they can't sign in\. Run `openclaw family access lan` again with everyone in the family, so the new list includes riley\.\n`openclaw family access lan --parent alex --kid riley`$/m,
+    /Add riley to the existing proxy allowUsers list/,
   );
   assert.match(planSetup(host({ ...complete, members: [ALEX] }, gateway), {}, READY, "UTC").text, /^Members: Done$/m);
 });
@@ -208,8 +208,7 @@ test("the access command keeps everyone already in allowUsers, with the role the
   const gateway = { ...lan, controlUi: { ...lan.controlUi, allowedOrigins: ["https://192.168.1.20"] }, auth: { ...lan.auth, password: "x", identityScopes } };
   const riley = { id: "riley", profileId: "riley", displayName: "Riley", role: "kid" };
   const result = planSetup(host({ ...complete, members: [ALEX, riley] }, gateway), {}, READY, "UTC");
-  // sam keeps parent from his scopes; pat has none, so stays the guest access made him.
-  assert.match(result.text, /^`openclaw family access lan --parent alex --guest pat --kid riley --parent sam`$/m);
+  assert.doesNotMatch(result.text, /--parent sam|--guest pat/);
 });
 
 const SNOWFLAKE = "100000000000000001";
@@ -355,7 +354,7 @@ test("the login alias is the same field as profileId in setup checks", () => {
   const member = { name: "Riley", login: "riley-home", role: "kid" };
   const result = planSetup(host({ ...complete, members: [ALEX, member] }, lanGateway()), {}, READY, "UTC");
   assert.match(result.text, /^Members: To do$/m);
-  assert.match(result.text, /riley-home isn't in `allowUsers`/);
+  assert.match(result.text, /Add riley-home to the existing proxy allowUsers list/);
   const added = planSetup(host(complete, lanGateway()), { discord: [`riley-home=${SNOWFLAKE}`] }, READY, "UTC");
   assert.equal(added.ok, false);
   assert.match(added.text, /isn't in the family yet/);
@@ -378,9 +377,7 @@ test("setup reports a Gateway scope that does not match the roster role", () => 
   const riley = { name: "Riley", login: "riley-home", role: "kid" };
   const result = planSetup(host({ ...complete, members: [ALEX, riley] }, gateway), {}, READY, "UTC");
   assert.match(result.text, /^Members: To do$/m);
-  assert.match(result.text, /scopes for Riley \(kid\) don't match/);
-  assert.match(result.text, /openclaw family access role riley-home=kid/);
-  assert.match(result.text, /`identityScopes`, `users\.setRole`, and `members\[\]\.role`/);
+  assert.match(result.text, /Review sign-in scopes for Riley with openclaw family access check/);
 });
 
 test("a complete LAN roster passes the preflight, including roles and allowUsers", () => {
@@ -472,17 +469,17 @@ test("setup recognizes an approvals block that is already applied", () => {
   assert.match(result.text, /^Everything is set up\.$/m);
 });
 
-test("setup still prints the approvals block when a target or account is missing", () => {
+test("setup preserves unrelated approval policy when a target or account is missing", () => {
   const member = { ...ALEX, discordId: SNOWFLAKE };
   const missingTarget = { ...complete, members: [member] };
   const noTargets = { ...host(missingTarget, lanGateway()), approvals: { plugin: { enabled: true, mode: "targets", targets: [] } } };
-  assert.match(planSetup(noTargets, {}, READY, "UTC").text, /Gateway plugin approvals:/);
+  assert.match(planSetup(noTargets, {}, READY, "UTC").text, /Preserve work targets/);
   const wrongAccount = { ...complete, discordAccount: "family", members: [member] };
   const wrongAccountHost = {
     ...host(wrongAccount, lanGateway()),
     approvals: { plugin: { enabled: true, mode: "targets", targets: [{ channel: "discord", to: `user:${SNOWFLAKE}` }] } },
   };
-  assert.match(planSetup(wrongAccountHost, {}, READY, "UTC").text, /Gateway plugin approvals:/);
+  assert.match(planSetup(wrongAccountHost, {}, READY, "UTC").text, /Preserve work targets/);
 });
 
 const MULTI_AGENTS = { list: [{ id: "coding", default: true }, { id: "household" }] };
@@ -538,7 +535,7 @@ test("a single named Discord account is explicit in the patch, even when named d
   assert.deepEqual(approvalPatch(result.text).targets, [{ ...PARENT_TARGET, accountId: "default" }]);
 });
 
-test("setup can use one account-wide binding but won't infer an agent from a room or conflicting bindings", () => {
+test("setup never infers a household approval agent from a Discord binding", () => {
   const fixture = {
     ...host({ ...complete, discordAccount: "family", members: [PARENT_WITH_DISCORD] }, lanGateway()),
     agents: { list: [{ id: "coding" }, { id: "household" }] },
@@ -547,8 +544,8 @@ test("setup can use one account-wide binding but won't infer an agent from a roo
   const match = { channel: "discord", accountId: "family" };
   const binding = { agentId: "household", match };
   const exact = planSetup({ ...fixture, bindings: [binding] }, {}, READY, "UTC");
-  assert.match(exact.text, /^Agent: Done$/m);
-  assert.deepEqual(approvalPatch(exact.text).agentFilter, ["household"]);
+  assert.match(exact.text, /^Agent: To do$/m);
+  assert.doesNotMatch(exact.text, /"approvals":/);
 
   for (const bindings of [
     [{ ...binding, match: { ...match, guildId: SNOWFLAKE } }],
@@ -602,7 +599,8 @@ test("setup only treats the exact household agent filter as applied on shared Ga
   for (const agentFilter of [undefined, [], ["coding"], ["household", "coding"]]) {
     const result = planSetup({ ...fixture, approvals: { plugin: { ...exact, agentFilter } } }, {}, READY, "UTC");
     assert.equal(result.ok, false);
-    assert.deepEqual(approvalPatch(result.text), exact);
+    assert.doesNotMatch(result.text, /"approvals":/);
+    assert.match(result.text, /Preserve work targets/);
   }
   const result = planSetup({ ...fixture, approvals: { plugin: exact } }, {}, READY, "UTC");
   assert.equal(result.ok, true);
@@ -660,7 +658,7 @@ test("when multiple agents exist without a default, setup asks for agentId and -
   assert.equal(missing.ok, false);
   assert.match(missing.text, /^Agent: To do$/m);
   assert.match(missing.text, /OpenClaw has more than one agent \(coding, household\)/);
-  assert.match(missing.text, /openclaw config set plugins\.entries\.oc-family-pack\.config\.agentId coding/);
+  assert.match(missing.text, /openclaw family setup --agent HOUSEHOLD_AGENT_ID/);
 
   const bad = planSetup(multiHost, { agent: "unknown" }, READY, "UTC");
   assert.equal(bad.ok, false);
@@ -686,7 +684,7 @@ test("when multiple agents exist without a default, setup asks for agentId and -
       list: [{ id: "coding" }, { id: "hopper" }],
     },
   };
-  assert.match(planSetup(explicit, {}, READY, "UTC").text, /^Agent: Done$/m);
+  assert.match(planSetup(explicit, {}, READY, "UTC").text, /^Agent: To do$/m);
 
   const emptyRoster = { ...host(complete, lanGateway()), agents: { entries: {} } };
   const rejected = planSetup(emptyRoster, { agent: "hopper" }, READY, "UTC");

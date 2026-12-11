@@ -28,31 +28,36 @@ export function describeCaddy(probe, platform = process.platform, existingProxy 
         return `${existing}Caddy status could not be verified; no install will be attempted. ${caveat}`;
     if (existingProxy)
         return `${existing}Caddy was not found; another compatible proxy may be in use. ${caveat}`;
-    const offer = platform === "win32"
-        ? "To install with Windows winget, review the publisher and run `openclaw family access lan --install-caddy --confirm-install`."
-        : "Install Caddy using the official instructions at https://caddyserver.com/docs/install, or use an existing compatible proxy.";
-    return `Caddy was not found. ${offer} Installation is optional and does not configure or start a proxy. ${caveat}`;
+    const offer = ["win32", "linux", "darwin"].includes(platform)
+        ? "Run openclaw family setup --install-caddy --confirm-install after reviewing package permissions. Linux packages may start the system service."
+        : "See https://caddyserver.com/docs/install.";
+    return `Caddy was not found. ${offer} Installation is optional. ${caveat}`;
 }
 /** Installation only occurs after explicit flags and a missing-binary probe. */
 export async function installCaddy(run, probe, confirmed, platform = process.platform) {
     if (!confirmed)
-        return { ok: false, message: "No install attempted. Review the Windows winget installation and add --confirm-install to approve it." };
+        return { ok: false, message: "No install attempted. Review package permissions (Linux may start the service) and add --confirm-install to approve it." };
     if (probe.status === "installed")
         return { ok: true, message: "Caddy is already installed; no installation was attempted." };
     if (probe.status === "unknown")
         return { ok: false, message: "Caddy status is unknown; refusing to install over an unverified existing executable." };
-    if (platform !== "win32")
+    if (!["win32", "linux", "darwin"].includes(platform))
         return { ok: false, message: "Automatic Caddy installation is not supported on this platform; see https://caddyserver.com/docs/install." };
     try {
-        await run("winget.exe", ["install", "--id", "CaddyServer.Caddy", "--exact", "--source", "winget", "--scope", "user", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"]);
+        if (platform === "darwin")
+            await run("brew", ["install", "caddy"]);
+        else if (platform === "linux")
+            await run("apt-get", ["install", "-y", "--no-remove", "caddy"]);
+        else
+            await run("winget.exe", ["install", "--id", "CaddyServer.Caddy", "--exact", "--source", "winget", "--scope", "user", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"]);
     }
     catch {
-        return { ok: false, message: "Caddy installation did not complete. Check winget and permissions; no proxy or Gateway settings were changed." };
+        return { ok: false, message: "Caddy installation did not complete. Check package permissions and sources (winget, brew, or apt-get). On Debian/Ubuntu an administrator can run apt-get install -y caddy. See https://caddyserver.com/docs/install." };
     }
     const after = await probeCaddy(run, platform);
     if (after.status !== "installed")
-        return { ok: false, message: "Winget returned success, but Caddy could not be verified in this process. Refresh PATH or verify the installation before continuing." };
-    return { ok: true, message: `Caddy ${after.version} is installed. It is not yet configured, started, trusted or verified for LAN login.` };
+        return { ok: false, message: "Package manager returned success, but Caddy could not be verified in this process. Refresh PATH or verify the installation before continuing." };
+    return { ok: true, message: `Caddy ${after.version} is installed. Check service status, configuration and HTTPS login before changing Gateway access.` };
 }
 /** Verify only TLS and the proxy's HTTP authentication; no Gateway role or readiness claims. */
 export async function verifyProxy(request, input) {

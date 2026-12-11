@@ -1,9 +1,7 @@
 /**
  * Post-update smoke for oc-family-pack.
  *
- * The feature-plugin and Control UI APIs are experimental, so the plugin pins a
- * tested host range instead of chasing version agnosticism. Run this after every
- * `openclaw update` on the operator's host: it boots an isolated Gateway on the
+ * After an OpenClaw update, run this on a test machine. It boots an isolated Gateway on the
  * installed build and checks every integration point this plugin depends on. A
  * break fails with the name of the step that broke, not a stack trace.
  *
@@ -752,29 +750,20 @@ async function waitForStore(stateDir: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  // 1. The host must be the build this plugin was pinned and tested against.
+  // 1. Check the installed host against the declared minimum before starting any services.
   hostBinary = resolveHostBinary();
   const hostVersion = (await oc(["--version"], process.env, "host version")).trim();
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
-    openclaw: { build: { openclawVersion: string }; compat: { pluginApi: string } };
+    openclaw: { build: { openclawVersion: string }; install: { minHostVersion: string } };
   };
-  note(`host ${hostVersion}`, "host version");
-  const hostRelease = hostVersion.match(/\d+\.\d+\.\d+/)?.[0];
-  const allowTested = process.env.OPENCLAW_SMOKE_ALLOW_TESTED_HOST === "1";
-  const inSupportedRange = hostRelease !== undefined && /^2026\.11\.([3-9]|\d{2,})$/.test(hostRelease);
-  if (hostRelease !== pkg.openclaw.build.openclawVersion) {
-    if (!allowTested || !inSupportedRange) {
-      fail(
-        "host version",
-        `installed host ${hostVersion} does not match pinned build.openclawVersion ${pkg.openclaw.build.openclawVersion}; re-run the smoke and bump both together (or set OPENCLAW_SMOKE_ALLOW_TESTED_HOST=1 for a tested >=2026.11.3 host)`,
-      );
-    }
-    note(`testing newer supported host ${hostRelease} while keeping minimum ${pkg.openclaw.compat.pluginApi} and build pin ${pkg.openclaw.build.openclawVersion}`, "host version");
-  } else {
-    note(`pinned build.openclawVersion ${pkg.openclaw.build.openclawVersion} and compat.pluginApi ${pkg.openclaw.compat.pluginApi} match`, "host version");
+  const { build, install } = pkg.openclaw;
+  const { satisfies } = createRequire(import.meta.url)("semver");
+  const hostRelease = hostVersion.match(/\b\d+\.\d+\.\d+(?:[-+][\w.+-]+)?/)?.[0];
+  if (!hostRelease || !satisfies(hostRelease, install.minHostVersion)) {
+    fail("host version", `installed host ${hostVersion} must satisfy ${install.minHostVersion}`);
   }
+  note(`host ${hostVersion} meets ${install.minHostVersion}`, "host version");
 
-  // 2. An isolated Gateway on the installed build, with this working tree linked in.
   workDir = mkdtempSync(join(tmpdir(), "ocfp-smoke-"));
   const stateDir = join(workDir, "state");
   const configPath = join(workDir, "config.json");
@@ -825,9 +814,9 @@ async function main(): Promise<void> {
     const from = join(ROOT, "node_modules", dep);
     if (existsSync(from)) cpSync(from, join(buildNodePath, dep), { recursive: true });
   }
-  if (allowTested && hostRelease !== pkg.openclaw.build.openclawVersion) {
+  if (hostRelease !== build.openclawVersion) {
     await oc(["plugins", "build"], env, "manifest", { cwd: sourceDir, nodePath: buildNodePath });
-    note(`rebuilt staged Control UI bundle in ${sourceDir} for tested host ${hostRelease} (working tree dist/ untouched)`, "manifest");
+    note(`rebuilt staged Control UI bundle in ${sourceDir} for host ${hostRelease} (working tree dist/ untouched)`, "manifest");
   }
   await oc(["plugins", "install", sourceDir, "--force", "--link", "--accept-capabilities"], env);
   note("plugin installed from a clean copy of the working tree", "plugin load");
@@ -1469,18 +1458,18 @@ async function householdSignIn(env: NodeJS.ProcessEnv, configPath: string, port:
   note("People directory and patch preview are denied to read-only Riley; parent Alex can view the demo directory, with real patch preview refused in demo mode", step);
   const setRiley = await cli("users.setRole", { profileId: rileyId, role: "kid" });
   if (setRiley.profile?.role !== "kid") fail(step, `users.setRole did not make riley a kid: ${JSON.stringify(setRiley)}`);
-  const rileyAgentFrames = await proxiedSession(port, "riley", [["agents.list", {}]]);
-  connected(rileyAgentFrames, "riley agents.list");
-  const rileyAgents = ((rileyAgentFrames[1]?.payload as { agents?: { id: string }[] } | undefined)?.agents ?? []).map((agent) => agent.id);
-  if (!rileyAgentFrames[1]?.ok || JSON.stringify(rileyAgents) !== JSON.stringify(["main"])) {
-    fail(step, `kid riley should see only the household agent main in agents.list, got ${JSON.stringify(rileyAgentFrames[1] ?? rileyAgents)}`);
+  for (const login of ["alex", "riley"]) {
+    const frames = await proxiedSession(port, login, [["agents.list", {}], ["sessions.create", { agentId: "coding" }]]);
+    connected(frames, login);
+    const agents = (frames[1]?.payload as { agents?: { id: string }[] } | undefined)?.agents;
+    if (!frames[1]?.ok || agents?.length !== 1 || agents[0]?.id !== "main") {
+      fail(step, login + " should see only the household agent main");
+    }
+    if (frames[2]?.ok !== false || !/cannot create sessions for agent "coding"|forbidden|allowed agent/i.test(frames[2]?.error?.message ?? "")) {
+      fail(step, login + " should be denied sessions.create for the work agent");
+    }
   }
-  const rileyCodingFrames = await proxiedSession(port, "riley", [["sessions.create", { agentId: "coding" }]]);
-  connected(rileyCodingFrames, "riley sessions.create coding");
-  if (rileyCodingFrames[1]?.ok !== false || !/cannot create sessions for agent "coding"|forbidden|allowed agent/i.test(rileyCodingFrames[1]?.error?.message ?? "")) {
-    fail(step, `kid riley should not be able to open a session for non-household agent coding: ${JSON.stringify(rileyCodingFrames[1])}`);
-  }
-  note("kid riley sees only the household agent (main) in agents.list and is denied sessions.create for coding", step);
+  note("Both parent and kid see only the household agent and cannot open coding sessions", step);
   // alex now holds operator.write, so a refusal here can only mean the action is gone.
   const oldWeek = (await proxiedSession(port, "alex", [["plugins.sessionAction", { pluginId: PLUGIN_ID, actionId: "family.week", payload: {} }]]))[1];
   const oldResult = oldWeek?.payload as { ok?: boolean } | undefined;

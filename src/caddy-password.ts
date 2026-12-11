@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { validProxyPassword } from "./directory-contract.ts";
+import childProcess from "node:child_process";
 import { constants } from "node:fs";
 import { request } from "node:http";
 import { access, lstat, mkdir, open, realpath, rename, rmdir, unlink } from "node:fs/promises";
@@ -40,7 +41,7 @@ export function parseCaddyResetOptions(v: unknown): CaddyResetOptions | undefine
 function command(file: string, args: string[], stdin?: string): Promise<string> {
   return new Promise((done, fail) => {
     const { HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_RUNTIME_DIR } = process.env;
-    const child = spawn(file, args, {
+    const child = childProcess.spawn(file, args, {
       env: { PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_RUNTIME_DIR },
       stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "ignore"],
       timeout: 9_000, killSignal: "SIGKILL", windowsHide: true,
@@ -237,12 +238,6 @@ function matchText(text: string, login: string, account: NonNullable<ReturnType<
     offset += line.length + 1;
   }
   return matches.length === 1 ? matches[0] : undefined;
-}
-
-// Some Caddy releases trim passwords read from stdin, so reject surrounding whitespace uniformly.
-export function validProxyPassword(value: string): boolean {
-  return Array.from(value).length >= 12 && Buffer.byteLength(value, "utf8") <= 72 &&
-    value === value.trim() && !/[\u0000-\u001f\u007f]/u.test(value);
 }
 
 export async function probeCaddyReset(

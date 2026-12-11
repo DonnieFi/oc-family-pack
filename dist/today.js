@@ -8,6 +8,7 @@ import { mergeGroup } from "./merge.js";
 import { eventParticipants, extraParticipantIds } from "./participants.js";
 import { readEvents } from "./schedule.js";
 import { memberForViewer, visibleCalendarIds } from "./visibility.js";
+import { publicMemberId } from "./person.js";
 import { localDate, resolveWeek } from "./week.js";
 const HOUR_MS = 3_600_000;
 const LOOKAHEAD_MS = 4 * HOUR_MS;
@@ -120,8 +121,8 @@ export async function buildToday(config, caller, now, deps = {}) {
             allDay: event.allDay,
             ...(event.location === undefined ? {} : { location: event.location }),
             calendarKey: publicCopies.length === 0 ? "" : event.calendarKey,
-            ownerIds: ownerIdsForGroup,
-            ...(participantIds.length > 0 ? { participantIds } : {}),
+            ownerIds: ownerIdsForGroup.map(publicMemberId),
+            ...(participantIds.length > 0 ? { participantIds: participantIds.map(publicMemberId) } : {}),
         });
     }
     exceptions.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : a.title.localeCompare(b.title)));

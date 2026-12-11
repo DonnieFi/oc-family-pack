@@ -129,33 +129,9 @@ function accessStep(host: unknown): SetupStep {
 
 const ADD_PARENT = "Add at least one parent with `--parent NAME`.";
 
-/** The role a scope list grants. Parent wins, then kid; anything else is a guest. */
-function roleFromScopes(scopes: unknown): Role {
-  const given = Array.isArray(scopes) ? scopes.map(String) : [];
-  if (given.includes("operator.write") || given.includes("operator.admin")) return "parent";
-  if (given.includes("operator.sessions.write")) return "kid";
-  return "guest";
-}
-
-/** The role `access` gave someone, read back from their `identityScopes`. */
-function grantedRole(gateway: unknown, user: string): Role {
-  return roleFromScopes(record(record(record(gateway).auth).identityScopes)[user]);
-}
-
 function rosterRole(member: unknown): Role {
   const role = record(member).role;
   return typeof role === "string" && (ROLES as readonly string[]).includes(role) ? (role as Role) : "guest";
-}
-
-/**
- * `access lan` replaces the whole `allowUsers` list, so the command names every
- * member and everyone already allowed. Nobody gets dropped by re-running it.
- */
-function accessCommand(gateway: unknown, members: unknown[], allowed: string[]): string {
-  const roster = new Map<string, string>(members.flatMap((member) => { const login = loginOf(member); return login ? [[login, rosterRole(member)] as [string, string]] : []; }));
-  for (const user of allowed) if (!roster.has(user)) roster.set(user, grantedRole(gateway, user));
-  const flags = [...roster].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([user, role]) => `--${role} ${user}`);
-  return `openclaw family access lan ${flags.join(" ")}`;
 }
 
 function membersStep(host: unknown, members: unknown[]): SetupStep {
@@ -177,7 +153,7 @@ function membersStep(host: unknown, members: unknown[]): SetupStep {
       return {
         name,
         done: false,
-        next: `${who} ${locked.length === 1 ? "isn't" : "aren't"} in \`allowUsers\` yet, so they can't sign in. Run \`openclaw family access lan\` again with everyone in the family, so the new list includes ${who}.\n\`${accessCommand(gateway, members, allowed)}\``,
+        next: `Add ${who} to the existing proxy allowUsers list. Preserve all other users and work roles.`,
       };
     }
     const scopes = record(record(record(gateway).auth).identityScopes);
@@ -185,19 +161,13 @@ function membersStep(host: unknown, members: unknown[]): SetupStep {
       const login = loginOf(member);
       if (login === undefined) return [];
       const actual = Array.isArray(scopes[login]) ? scopes[login] : [];
-      return roleFromScopes(actual) === rosterRole(member)
-        ? []
-        : [{ label: `${nameOf(member)} (${rosterRole(member)})`, pair: `${login}=${rosterRole(member)}` }];
+      const write = actual.includes("operator.write") || actual.includes("operator.admin");
+      return actual.length && write === (rosterRole(member) === "parent") ? [] : [nameOf(member)];
     });
-    if (mismatched.length > 0) {
-      const who = named(mismatched.map((entry) => entry.label));
-      const pairs = mismatched.map((entry) => entry.pair).join(" ");
-      return {
-        name,
-        done: false,
-        next: `The Gateway scopes for ${who} don't match the roster role. Run \`openclaw family access role ${pairs}\` to update \`identityScopes\`, \`users.setRole\`, and \`members[].role\` together, or re-run the access command to set \`identityScopes\` and then run the printed \`users.setRole\` command.\n\`${accessCommand(gateway, members, allowed)}\``,
-      };
-    }
+    if (mismatched.length) return {
+      name, done: false,
+      next: "Review sign-in scopes for " + named(mismatched) + " with openclaw family access check. Preserve work roles.",
+    };
   }
   return { name, done: true, next: "" };
 }
@@ -232,20 +202,6 @@ function alertsDone(config: Record<string, unknown>): boolean {
   return familyChannels(config)[key] !== undefined;
 }
 
-/** Discord channel ids OpenClaw already allows the bot to see. The key is the id. */
-function discordChannelIds(host: unknown): string[] {
-  const discord = record(record(record(host).channels).discord);
-  if (discord.enabled === false) return [];
-  const ids: string[] = [];
-  for (const guild of Object.values(record(discord.guilds))) {
-    for (const [id, body] of Object.entries(record(record(guild).channels))) {
-      if (!DISCORD_ID.test(id) || record(body).enabled === false) continue;
-      ids.push(id);
-    }
-  }
-  return ids;
-}
-
 function alertKey(config: Record<string, unknown>): string {
   const taken = new Set<string>();
   const members = Array.isArray(config.members) ? config.members : [];
@@ -257,7 +213,7 @@ function alertKey(config: Record<string, unknown>): string {
   return "household";
 }
 
-function alertsNext(host: unknown, config: Record<string, unknown>): string {
+function alertsNext(config: Record<string, unknown>): string {
   const intro = "Briefs and reminders post to one Discord channel. This plugin does not add a bot token. This version uses the Discord service OpenClaw already runs.";
   const existing = familyChannels(config);
   const keys = Object.keys(existing);
@@ -269,15 +225,7 @@ function alertsNext(host: unknown, config: Record<string, unknown>): string {
     return `${intro}\nPick one key already in \`channels\` (${keys.join(", ")}):\n\`openclaw config set ${CONFIG_PATH}.summaryChannel KEY\``;
   }
   const key = alertKey(config);
-  const ids = discordChannelIds(host);
-  if (ids.length === 1) {
-    const id = ids[0] ?? "";
-    return `${intro}\nOpenClaw already has one Discord channel. Reuse it as \`${key}\`:\n\`openclaw config set ${CONFIG_PATH}.channels '{"${key}":"${id}"}' --strict-json\`\n\`openclaw config set ${CONFIG_PATH}.summaryChannel ${key}\``;
-  }
-  if (ids.length > 1) {
-    return `${intro}\nOpenClaw has more than one Discord channel. Pick one id and set it as \`${key}\`:\n${ids.map((id) => `- \`${id}\``).join("\n")}\n\`openclaw config set ${CONFIG_PATH}.channels '{"${key}":"CHANNEL_ID"}' --strict-json\`\n\`openclaw config set ${CONFIG_PATH}.summaryChannel ${key}\``;
-  }
-  return `${intro}\nNo Discord channel is configured on the Gateway yet. After you add one, set \`channels.${key}\` to its id and \`summaryChannel\` to \`${key}\`.\n\`openclaw config set ${CONFIG_PATH}.channels '{"${key}":"CHANNEL_ID"}' --strict-json\`\n\`openclaw config set ${CONFIG_PATH}.summaryChannel ${key}\``;
+  return `${intro}\nChoose a household Discord channel. Set \`channels.${key}\` to its id and \`summaryChannel\` to \`${key}\`.\n\`openclaw config set ${CONFIG_PATH}.channels '{"${key}":"CHANNEL_ID"}' --strict-json\`\n\`openclaw config set ${CONFIG_PATH}.summaryChannel ${key}\``;
 }
 
 function clockNext(field: string, detail: string, example: string): string {
@@ -340,18 +288,16 @@ function agentStep(host: unknown, config: Record<string, unknown>): SetupStep[] 
   const agents = hostAgents(host);
   const configured = typeof config.agentId === "string" && config.agentId.trim() !== "" ? config.agentId.trim().toLowerCase() : undefined;
   if (agents.ids.length <= 1 && configured === undefined) return [];
-  const bound = boundDiscordAgent(host, agents.ids);
-  const chosen = configured !== undefined ? agents.ids.includes(configured) : (bound ?? agents.defaultId) !== undefined;
-  const suggestion = agents.defaultId ?? (agents.ids.includes("main") ? "main" : (agents.ids[0] ?? "main"));
+  const chosen = configured !== undefined && agents.ids.includes(configured);
   const detail =
     configured !== undefined && !agents.ids.includes(configured)
       ? `\`agentId\` is set to \`${configured}\`, which is not one of the configured agents (${agents.ids.join(", ")}).`
-      : `OpenClaw has more than one agent (${agents.ids.join(", ")}). Pick the household agent for briefs and kid/guest chat:`;
+      : `OpenClaw has more than one agent (${agents.ids.join(", ")}). Choose a dedicated agent for family chat and delivery.`;
   return [
     {
       name: "Agent",
       done: chosen,
-      next: `${detail}\n\`openclaw config set ${CONFIG_PATH}.agentId ${suggestion}\``,
+      next: `${detail}\n\`openclaw family setup --agent HOUSEHOLD_AGENT_ID\``,
     },
   ];
 }
@@ -401,7 +347,7 @@ export function setupSteps(host: unknown, gog: GogSetupPlan, hostZone: string): 
       })(),
     },
     ...agentStep(host, config),
-    optionalPiece("Alerts", alertsDone(config), alertsNext(host, config)),
+    optionalPiece("Alerts", alertsDone(config), alertsNext(config)),
     optionalPiece("Morning brief", clockDone(config.morningTime), clockNext("morningTime", "Weekday morning direct message to parents who set `reminders` to `dm` or `channel`. It stays quiet while every parent is `off`.", "07:00")),
     optionalPiece("After-school brief", clockDone(config.afterSchoolTime), clockNext("afterSchoolTime", "Weekday after-school post to the summary channel. It stays quiet until `summaryChannel` is set.", "15:30")),
     optionalPiece("Weekend preview", clockDone(config.weekendPreviewTime), clockNext("weekendPreviewTime", "Weekend preview posted to the summary channel. It runs on Friday unless you set `weekendPreviewWeekday` (`0` is Sunday and `6` is Saturday).", "16:00")),
@@ -560,30 +506,6 @@ export function discordLink(profile: string, accountId: string, senderId: string
 
 type ApprovalTarget = { channel: "discord"; to: string; accountId: string };
 
-/** Only infer the agent for a selected bot with a clear, account-wide route. */
-function boundDiscordAgent(host: unknown, ids: readonly string[]): string | undefined {
-  const account = configuredDiscordAccount(host);
-  if (account === undefined) return undefined;
-  const bindings = record(host).bindings;
-  const agents = new Set<string>();
-  let accountWide = false;
-  for (const rawBinding of Array.isArray(bindings) ? bindings : []) {
-    const { agentId, match: rawMatch, type } = record(rawBinding);
-    const match = record(rawMatch);
-    if ((type !== undefined && type !== "route") || match.channel !== "discord" || typeof agentId !== "string") continue;
-    const bindingAccount = match.accountId ?? "default";
-    if (bindingAccount !== account && bindingAccount !== "*") continue;
-    const specific = Object.keys(match).some((key) => key !== "channel" && key !== "accountId");
-    // Wildcard account-wide routes are fallbacks; wildcard room routes can
-    // still win over an account-wide binding.
-    if (bindingAccount === "*" && !specific) continue;
-    if (!specific) accountWide = true;
-    agents.add(agentId);
-  }
-  const [agent] = agents;
-  return accountWide && agents.size === 1 && agent !== undefined && ids.includes(agent) ? agent : undefined;
-}
-
 function activePluginForwarding(host: unknown): Record<string, unknown> | undefined {
   const plugin = record(record(record(host).approvals).plugin);
   return plugin.enabled === true && (plugin.mode === "targets" || plugin.mode === "both") ? plugin : undefined;
@@ -676,14 +598,17 @@ function approvalPlan(host: unknown, members: readonly unknown[], agentOverride?
   const { ids } = hostAgents(host);
   const configured = familyConfig(host).agentId;
   const chosen = agentOverride ?? (typeof configured === "string" ? configured.trim().toLowerCase() : "");
-  const agent = ids.length > 1 ? (chosen || boundDiscordAgent(host, ids)) : undefined;
-  if (ids.length > 1 && (agent === undefined || !ids.includes(agent))) {
+  const agent = ids.length > 1 ? chosen : undefined;
+  if (!ids.length || (ids.length > 1 && (!agent || !ids.includes(agent)))) {
     const next = "Choose the household agent with `openclaw family setup --agent AGENT_ID`, then apply that config patch.";
     return { lines: [...section, "Setup won't offer Gateway-wide plugin approval forwarding without a household agent."], next };
   }
 
   const targets: ApprovalTarget[] = [...parents].map((id) => ({ channel: "discord", to: `user:${id}`, accountId: account }));
   if (approvalsApplied(host, targets, agent)) return { lines };
+  if (Object.keys(record(record(record(host).approvals).plugin)).length) {
+    return { lines, next: "Review existing approvals.plugin routes in OpenClaw. Preserve work targets and filters. Use a separate household approval route if supported." };
+  }
   return {
     lines: [
       ...section,

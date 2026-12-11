@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.2 — Unreleased
+
+- Keep session invitations in Multiplayer. Restrict Family chat to the household agent. Existing work roles, approval routes and DM settings stay in place.
+- On multi-agent hosts, set `agentId` before upgrading to keep chat and Discord delivery available.
+- Retain Save password and add confirmed Caddy installation through setup on Windows, macOS and apt-based Linux.
+- Include only the active Control UI bundle in release archives.
+- Accept OpenClaw 2026.11.3 and later. Keep the build SDK fixed for reproducibility.
+- Keep voice read-only and refuse contact lookups even when a voice session carries an owner flag.
+- Use the current roster for Discord sends. Show chat overrides in People and skip reminder scans when all modes are off.
+- Save only changed People fields and flag competing edits. Use opaque public IDs for email-shaped member IDs.
+- Align Caddy password validation and test conditional resets and recovery with a local stand-in.
+
 ## 0.4.1 — 2026-12-09
 
 - Bundle a Caddy provider for the People password reset form. No separate helper is needed on compatible native Caddy or Docker installs. Existing accounts and configuration are not changed by the upgrade.

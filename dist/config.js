@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import { LINK_MAX, MAX_CALENDARS, MAX_MEMBERS } from "./contract.js";
+import { publicMemberId } from "./person.js";
 import { ruleShadows } from "./audience.js";
 import { parseCaddyResetOptions } from "./caddy-password.js";
 const ROLES = ["parent", "kid", "guest"];
@@ -744,9 +745,13 @@ function checkAliases(members) {
 /** An id and someone else's login must not be the same string, or a reference would name two people. */
 function checkIdentityNames(members) {
     for (const member of members) {
+        const reference = publicMemberId(member.id);
         for (const other of members) {
             if (other.id === member.id)
                 continue;
+            if (reference !== member.id && (other.id === reference || other.profileId === reference)) {
+                throw new MemberError("A member ID or login conflicts with another person's public roster ID. Use a different ID or login.");
+            }
             if (other.profileId === member.id) {
                 throw new MemberError(`${member.id} is ${member.displayName}'s id and ${other.displayName}'s login. Use different values so a reference names one person.`);
             }

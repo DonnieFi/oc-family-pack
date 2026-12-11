@@ -59,16 +59,16 @@ export function requesterFromFacts(members: readonly MemberConfig[], facts: Call
  * keys match.
  */
 export function writeRequesterFromFacts(members: readonly MemberConfig[], facts: CallFacts): Requester {
-  const senderId = facts.senderId?.trim() ? facts.senderId : undefined;
-  if (facts.channel?.trim().toLowerCase() === "discord" && senderId !== undefined) {
-    const member = members.find((entry) => entry.discordId === senderId);
-    return member ? { from: "discord", member } : { from: "discord" };
+  // A channel without a Discord sender may come from a caller-set HTTP header.
+  if (facts.channel?.trim().toLowerCase() === "discord" && !facts.senderId?.trim()) {
+    return { from: "tool", senderIsOwner: facts.senderIsOwner === true };
   }
-  return { from: "tool", senderIsOwner: facts.senderIsOwner === true };
+  return requesterFromFacts(members, facts);
 }
 
 /** The tool-context fields a calendar write reads (plugin-sdk OpenClawPluginToolContext). */
 export type ToolCallContext = {
+  sessionKey?: string | undefined;
   messageChannel?: string | undefined;
   requesterSenderId?: string | undefined;
   senderIsOwner?: boolean | undefined;
@@ -87,7 +87,7 @@ export type ToolCallContext = {
  */
 export function toolWriteFacts(tool: ToolCallContext): CallFacts {
   if (tool.conversationReadOrigin === "direct-operator") return { senderIsOwner: tool.senderIsOwner };
-  return { channel: tool.messageChannel, senderId: tool.requesterSenderId, senderIsOwner: tool.senderIsOwner };
+  return { sessionKey: tool.sessionKey, channel: tool.messageChannel, senderId: tool.requesterSenderId, senderIsOwner: tool.senderIsOwner };
 }
 
 /**

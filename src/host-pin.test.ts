@@ -13,9 +13,9 @@ const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url),
 };
 
 const HOST = "2026.11.3";
-const PEER = `>=${HOST} <2026.12`;
+const PEER = `>=${HOST}`;
 
-test("the pinned host is the tested stable, and the peer range admits this 2026.11 line only", () => {
+test("the build is reproducible and host admission has a minimum with no upper bound", () => {
   assert.equal(pkg.devDependencies.openclaw, HOST);
   assert.equal(pkg.openclaw.build.openclawVersion, HOST);
   assert.equal(pkg.openclaw.install.minHostVersion, `>=${HOST}`);
@@ -25,5 +25,13 @@ test("the pinned host is the tested stable, and the peer range admits this 2026.
   assert.equal(satisfies("2026.11.4", PEER), true);
   assert.equal(satisfies("2026.11.0", PEER), false);
   assert.equal(satisfies("2026.10.10", PEER), false);
-  assert.equal(satisfies("2026.12.0", PEER), false);
+  for (const version of ["2026.12.0", "2026.12.7", "2027.1.1"]) assert.equal(satisfies(version, PEER), true);
+});
+
+test("the publish allowlist follows the active Control UI bundle", () => {
+  const { files } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const { controlUi } = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8"));
+  assert.deepEqual(files.filter((name: string) => name.startsWith("dist")), [
+    "dist/*.js", controlUi.entry.slice(0, controlUi.entry.lastIndexOf("/")),
+  ]);
 });

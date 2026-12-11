@@ -2,7 +2,8 @@
 // plugin already uses and apply an edit through parseConfig. They print a
 // config patch. They do not write the Gateway config.
 import { ConfigError, MemberError, parseConfig, readMemberIdentity } from "./config.js";
-import { DIRECTORY_PERSISTENCE } from "./directory-contract.js";
+import { isDeepStrictEqual } from "node:util";
+import { editFrom, DIRECTORY_PERSISTENCE } from "./directory-contract.js";
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -99,6 +100,7 @@ function applyOptional(target, key, value) {
 export function planDirectoryEdit(rawMembers, edits, calendars = []) {
     const working = rawMembers.map((entry) => entry);
     let changed = false;
+    let snapshot;
     for (const edit of edits) {
         const hits = matchMemberIndexes(working, edit.id);
         if (edit.create && (hits.length !== 0 || edit.displayName === undefined)) {
@@ -111,6 +113,21 @@ export function planDirectoryEdit(rawMembers, edits, calendars = []) {
         const current = edit.create ? { id: edit.id } : working[index];
         if (!isRecord(current))
             return { ok: false, error: "That person is not in the family." };
+        if (edit.expected && !edit.create) {
+            try {
+                snapshot ??= directoryMembers(parseConfig({ members: rawMembers }).members);
+            }
+            catch {
+                return { ok: false, error: "The saved roster could not be verified." };
+            }
+            const saved = snapshot[index];
+            if (!saved || saved.id !== edit.id)
+                return { ok: false, error: "Reload People to see the updated roster." };
+            const fields = { ...editFrom(saved), gatewayProfileId: saved.gatewayProfileId ?? null };
+            if (Object.entries(edit.expected).some(([key, value]) => !isDeepStrictEqual(fields[key], value))) {
+                return { ok: false, error: "Another edit changed this field. Reload People and review the latest card before saving." };
+            }
+        }
         const next = { ...current };
         try {
             if (typeof next.id !== "string" || next.id.trim() === "")
@@ -139,8 +156,6 @@ export function planDirectoryEdit(rawMembers, edits, calendars = []) {
                     next.login = edit.login;
             }
         }
-        if (edit.gatewayProfileId !== undefined)
-            applyOptional(next, "gatewayProfileId", edit.gatewayProfileId);
         if (edit.aliases !== undefined) {
             const aliases = edit.aliases.map((alias) => alias.trim().toLowerCase()).filter((alias) => alias !== "");
             if (aliases.length === 0)
@@ -155,22 +170,14 @@ export function planDirectoryEdit(rawMembers, edits, calendars = []) {
             else
                 delete next.lobsterPreferences;
         }
+        for (const key of ["gatewayProfileId", "color", "email", "phone", "discordId", "haUserId", "speakerId"]) {
+            if (edit[key] !== undefined)
+                applyOptional(next, key, edit[key]);
+        }
         if (edit.role !== undefined)
             next.role = edit.role;
-        if (edit.color !== undefined)
-            applyOptional(next, "color", edit.color);
         if (edit.reminders !== undefined)
             next.reminders = edit.reminders;
-        if (edit.email !== undefined)
-            applyOptional(next, "email", edit.email);
-        if (edit.phone !== undefined)
-            applyOptional(next, "phone", edit.phone);
-        if (edit.discordId !== undefined)
-            applyOptional(next, "discordId", edit.discordId);
-        if (edit.haUserId !== undefined)
-            applyOptional(next, "haUserId", edit.haUserId);
-        if (edit.speakerId !== undefined)
-            applyOptional(next, "speakerId", edit.speakerId);
         if (edit.devices !== undefined)
             next.devices = edit.devices;
         if (JSON.stringify(next) !== JSON.stringify(current))

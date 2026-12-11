@@ -1,3 +1,4 @@
+import { deliveryRow, pollDelivery, type Deliver } from "./delivery.ts";
 import type { RunGog } from "./calendar-gog.ts";
 import { alertDeliveryFailure } from "./briefs.ts";
 import { longDay } from "./brief.ts";
@@ -18,11 +19,10 @@ import {
   type HouseholdSection,
 } from "./household.ts";
 import { buildSchedule, readEvents, type ReadEvent } from "./schedule.ts";
-import type { DeliveryKind, DeliveryLogRow, DeliveryStatus, FamilyStore } from "./store.ts";
+import type { DeliveryStatus, FamilyStore } from "./store.ts";
 import type { Config, ScheduleInput, ScheduleOutput } from "./types.ts";
 import { addDays, localDate } from "./week.ts";
 
-type Deliver = (target: DeliveryTarget, messages: readonly DiscordMessage[], key: string) => Promise<DeliveryOutcome>;
 type Store = Pick<FamilyStore, "appendDeliveryLog" | "deliveryDone" | "deliveryStreakStart">;
 
 /** Start, end, and place for one event. `family_schedule` items do not carry these. */
@@ -48,7 +48,6 @@ export type HouseholdDeps = {
   log: (line: string) => void;
 };
 
-const TICK_MS = 60_000;
 const TITLE: Record<HouseholdKind, string> = { morning: "Morning", "after-school": "After school", weekend: "Weekend" };
 
 function minutesOf(instant: number, timezone: string): number {
@@ -110,21 +109,6 @@ function itemsOf(output: ScheduleOutput, details: readonly Detail[]): HouseholdI
   return items;
 }
 
-function rowOf(key: string, target: string, outcome: DeliveryOutcome, targetKind: "member" | "channel"): DeliveryLogRow {
-  const kind: DeliveryKind = "household";
-  const base = { deliveryKey: key, kind, target, targetKind };
-  switch (outcome.status) {
-    case "sent":
-      return { ...base, status: "sent", receiptJson: JSON.stringify(outcome.receipt) };
-    case "partial":
-      return { ...base, status: "partial", errorKind: outcome.errorKind, errorDetail: outcome.detail, receiptJson: JSON.stringify(outcome.receipt) };
-    case "claimed":
-      return { ...base, status: "unknown", errorKind: "other", errorDetail: "host already holds this delivery key (claimed)" };
-    default:
-      return { ...base, status: outcome.status, errorKind: outcome.errorKind, errorDetail: outcome.detail };
-  }
-}
-
 function alertLine(kind: HouseholdKind, date: string, status: Exclude<DeliveryStatus, "sent">): string {
   const name = kind === "morning" ? "morning brief" : kind === "after-school" ? "after-school brief" : "weekend preview";
   const what = `The ${name} for ${longDay(date)}`;
@@ -166,6 +150,10 @@ async function defaultDetails(deps: HouseholdDeps, start: string, end: string): 
   }
 }
 
+function morningRecipient(member: Config["members"][number]): boolean {
+  return member.role === "parent" && member.discordId !== undefined && (member.reminders ?? "off") !== "off";
+}
+
 async function sendOne(
   deps: HouseholdDeps,
   store: Store,
@@ -177,11 +165,15 @@ async function sendOne(
 ): Promise<void> {
   const key = job.kind === "morning" ? `${job.key}:${targetId}` : job.key;
   if (await store.deliveryDone(key)) return;
+  if ("member" in target) {
+    const member = (deps.config.demo ? DEMO_MEMBERS : deps.config.members).find(m => m.id === target.member);
+    if (!member || !morningRecipient(member)) return;
+  }
   const result = outcome ?? (await deps.deliver(target, [message], key));
-  const row = rowOf(key, targetId, result, "member" in target ? "member" : "channel");
+  const row = deliveryRow(key, "household", targetId, result, "member" in target ? "member" : "channel");
   await store.appendDeliveryLog(row);
   if (row.status !== "sent") {
-    deps.log(`oc-family-pack: household brief ${key} logged ${row.status} (${row.errorKind})`);
+    deps.log(`oc-family-pack: household brief ${job.kind} logged ${row.status} (${row.errorKind})`);
     await alertDeliveryFailure(deps, store, "household", targetId, (status) => alertLine(job.kind, job.date, status));
   }
 }
@@ -220,9 +212,7 @@ async function runJob(deps: HouseholdDeps, store: Store, job: DueHousehold, now:
   const message = householdMessage(TITLE[job.kind], lines);
   if (job.kind === "morning") {
     const members = deps.config.demo ? DEMO_MEMBERS : deps.config.members;
-    for (const parent of members.filter(
-      (member) => member.role === "parent" && member.discordId !== undefined && (member.reminders ?? "off") !== "off",
-    )) {
+    for (const parent of members.filter(morningRecipient)) {
       await sendOne(deps, store, job, { member: parent.id }, parent.id, message, undefined);
     }
     return;
@@ -250,21 +240,5 @@ export async function householdTick(deps: HouseholdDeps, now: number): Promise<v
 
 /** Polls every minute from now; ticks never overlap. Returns the stop function. */
 export function startHouseholds(deps: HouseholdDeps, now: () => number = Date.now): () => void {
-  if (deps.config.demo) return () => {};
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
-    try {
-      await householdTick(deps, now());
-    } catch (error) {
-      deps.log(`oc-family-pack: household tick failed: ${error instanceof Error ? error.name : "error"}`);
-    } finally {
-      running = false;
-    }
-  };
-  void tick();
-  const timer = setInterval(() => void tick(), TICK_MS);
-  timer.unref?.();
-  return () => clearInterval(timer);
+  return pollDelivery("household", deps, householdTick, now);
 }

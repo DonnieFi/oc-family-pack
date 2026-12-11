@@ -116,3 +116,10 @@ export async function deliver(send, cfg, directory, target, messages, key) {
         completionRetention: KEY_RETENTION,
     }));
 }
+/** Services outlive roster saves. Read the current bindings at dispatch. */
+export function bindDelivery(send, cfg, config, agentId) {
+    return (target, messages, key) => deliver(send, cfg, {
+        members: config.members, channels: config.channels ?? {}, agentId,
+        ...(config.discordAccount ? { account: config.discordAccount } : {}),
+    }, target, messages, key);
+}

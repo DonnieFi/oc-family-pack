@@ -9,7 +9,6 @@ export const SCOPES = {
     kid: ["operator.read", "operator.sessions.write"],
     guest: ["operator.read"],
 };
-const SESSIONS = { parent: "write", kid: "none", guest: "none" };
 const USERNAME = /^(?:[a-z0-9._-]{1,32}|[a-z0-9.+_-]+@[a-z0-9.-]+\.[a-z]{2,})$/;
 const LAN_HEADER = "x-forwarded-user";
 const DEFAULT_PORT = 18789;
@@ -156,14 +155,9 @@ function resolveHouseholdAgentIds(opts) {
         }
         return { ids: [explicit] };
     }
-    const defaultId = typeof opts.defaultAgentId === "string" && opts.defaultAgentId.trim() !== ""
-        ? opts.defaultAgentId.trim().toLowerCase()
-        : undefined;
-    if (defaultId !== undefined)
-        return { ids: [defaultId] };
     if (agentIds.length > 1) {
         return {
-            error: `More than one agent is configured on this Gateway (${agentIds.join(", ")}), and no household agent is chosen. Set \`plugins.entries.oc-family-pack.config.agentId\` or \`agents.defaults.systemAgent.agentId\` before printing LAN roles so kid and guest logins are not granted \`*\`.`,
+            error: `More than one agent is configured on this Gateway (${agentIds.join(", ")}), and no household agent is chosen. Set \`plugins.entries.oc-family-pack.config.agentId\` before printing LAN roles so kid and guest logins are not granted \`*\`.`,
         };
     }
     if (opts.agentIds !== undefined && agentIds.length === 0) {
@@ -175,9 +169,9 @@ function roleDefinitions(householdAgentIds) {
     return {
         default: "guest",
         definitions: {
-            parent: { sessions: { others: SESSIONS.parent }, agents: "*", scopes: SCOPES.parent },
-            kid: { sessions: { others: SESSIONS.kid }, agents: householdAgentIds, sandbox: "required", scopes: SCOPES.kid },
-            guest: { sessions: { others: SESSIONS.guest }, agents: householdAgentIds, scopes: SCOPES.guest },
+            parent: { sessions: { others: "none" }, agents: householdAgentIds, scopes: SCOPES.parent },
+            kid: { sessions: { others: "none" }, agents: householdAgentIds, sandbox: "required", scopes: SCOPES.kid },
+            guest: { sessions: { others: "none" }, agents: householdAgentIds, scopes: SCOPES.guest },
         },
     };
 }
@@ -190,16 +184,19 @@ function planHouseholdGuest(gateway, input, opts) {
     if (typeof roles.default !== "string" || !Object.hasOwn(definitions, roles.default)) {
         return { ok: false, text: "Configure OpenClaw per-person roles before previewing Household Guest." };
     }
-    if (Object.hasOwn(definitions, "household-guest")) {
-        return { ok: false, text: "A household-guest role already exists. Review it in OpenClaw." };
+    for (const name of ["household-parent", "household-guest"]) {
+        if (Object.hasOwn(definitions, name))
+            return { ok: false, text: "Role already exists: " + name + ". Review it in OpenClaw." };
     }
+    if (!opts.householdAgentId?.trim())
+        return { ok: false, text: "Choose a dedicated household agent with family setup --agent ID first." };
     const agents = resolveHouseholdAgentIds(opts);
     if ("error" in agents)
         return { ok: false, text: agents.error };
     const agent = agents.ids[0];
     const parentRole = {
         sessions: { others: "invited" },
-        agents: "*",
+        agents: [agent],
         scopes: SCOPES.parent,
     };
     const role = {
@@ -209,44 +206,17 @@ function planHouseholdGuest(gateway, input, opts) {
         sandbox: "required",
         modelPolicy: { sourceAgent: agent },
     };
-    const householdTools = [
-        "family_schedule",
-        "family_today",
-        "family_members",
-        "garbage_schedule",
-        "calendar_create",
-        "calendar_update",
-        "calendar_move",
-        "calendar_delete",
-    ];
-    const deniedHostTools = ["group:runtime", "group:fs", "group:nodes", "group:automation"];
-    const agentPolicy = {
-        sandbox: { mode: "all" },
-        tools: {
-            profile: "minimal",
-            alsoAllow: householdTools,
-            deny: deniedHostTools,
-            sandbox: {
-                tools: {
-                    allow: householdTools,
-                    deny: deniedHostTools,
-                },
-            },
-        },
-    };
     return {
         ok: true,
         text: [
             "Household Guest role preview",
             "OpenClaw 2026.11.5 accepts this configuration. The pinned 2026.11.3 release does not support invite-only roles.",
             "Family week, Today, and delivery status use operator.sessions.read, which operator.sessions.write satisfies without broad Gateway read access.",
-            "Session access is invite-only. Models follow the household agent’s primary and fallback models. The role requires a working sandbox backend, and the household agent denies host runtime, filesystem, node, and automation tools.",
-            "An administrator can validate this patch with openclaw config patch --stdin --dry-run. Before applying, check that gateway.roles.definitions.household-guest is still absent. OpenClaw administrators assign the role separately.",
+            "Session access is invite-only. Use a dedicated sandboxed household agent with minimal tools. Review its policy before assigning either role.",
+            "Validate with openclaw config patch --stdin --dry-run. Keep work roles intact. Invite a separate household profile to individual sessions in OpenClaw.",
             "",
             json({
                 gateway: { roles: { definitions: { "household-parent": parentRole, "household-guest": role } } },
-                agents: { entries: { [agent]: agentPolicy } },
-                session: { dmScope: "per-account-channel-peer" },
             }),
         ].join("\n"),
     };
@@ -422,23 +392,16 @@ function matchGatewayProfile(member, login, profiles) {
     const pinned = typeof entry.gatewayProfileId === "string" && entry.gatewayProfileId.trim() !== "" ? entry.gatewayProfileId.trim() : undefined;
     if (!profiles)
         return pinned ? { id: pinned } : undefined;
-    if (pinned) {
-        const byId = profiles.find((profile) => profile.id === pinned);
-        if (byId)
-            return byId;
-    }
+    if (pinned)
+        return profiles.find((profile) => profile.id === pinned);
     const matches = profiles.filter((profile) => {
         const display = profile.displayName?.trim().toLowerCase();
         const email = profile.emails?.[0]?.trim().toLowerCase();
         return display === login || email === login;
     });
-    return matches.length === 1 ? matches[0] : pinned ? { id: pinned } : undefined;
+    return matches.length === 1 ? matches[0] : undefined;
 }
-/**
- * `openclaw family access role NAME=ROLE ...`: print the `identityScopes` block,
- * the `users.setRole` call (with the real profile id from `users.list` when
- * available), and the `members[].role` config patch together.
- */
+/** Preview a roster change without rewriting host policy. */
 export function planAccessRole(gateway, input, opts = {}) {
     const entries = [
         ...ROLES.flatMap((role) => (input[role] ?? []).map((name) => [name.trim().toLowerCase(), role])),
@@ -464,7 +427,6 @@ export function planAccessRole(gateway, input, opts = {}) {
     const seen = new Set();
     const existingMembers = Array.isArray(opts.members) ? opts.members : [];
     const nextMembers = existingMembers.map((member) => ({ ...record(member) }));
-    const resolved = [];
     for (const [token, role] of entries) {
         if (seen.has(token))
             return { ok: false, text: `\`${token}\` is listed more than once. Give each person one role.` };
@@ -477,66 +439,25 @@ export function planAccessRole(gateway, input, opts = {}) {
             if ("error" in found)
                 return { ok: false, text: found.error };
             const target = nextMembers[found.index];
-            const login = memberLoginOf(target);
-            if (login === undefined) {
-                return { ok: false, text: `${memberNameOf(target)} has no Control UI login. Add \`login\` to that member first.` };
-            }
             if (typeof target.id !== "string" || target.id.trim() === "")
                 target.id = memberIdOf(target);
             target.role = role;
-            const profile = matchGatewayProfile(target, login, opts.profiles);
-            resolved.push({
-                login,
-                role,
-                profileId: profile?.id ?? `PROFILE_${login}`,
-                placeholder: profile === undefined,
-            });
         }
         else {
             if (!USERNAME.test(token))
                 return { ok: false, text: BAD_USERNAME };
-            const profile = matchGatewayProfile({}, token, opts.profiles);
             const local = token.includes("@") ? token.slice(0, token.indexOf("@")) : token;
             const id = memberSlug(local) || token;
             const displayName = (local[0]?.toUpperCase() ?? "") + local.slice(1);
             nextMembers.push({ id, profileId: token, displayName, role });
-            resolved.push({
-                login: token,
-                role,
-                profileId: profile?.id ?? `PROFILE_${token}`,
-                placeholder: profile === undefined,
-            });
         }
     }
-    const existingScopes = record(record(record(gateway).auth).identityScopes);
-    const identityScopes = { ...existingScopes };
-    for (const item of resolved)
-        identityScopes[item.login] = SCOPES[item.role];
-    const resolvedAgents = resolveHouseholdAgentIds(opts);
-    if ("error" in resolvedAgents)
-        return { ok: false, text: resolvedAgents.error };
-    const needPlaceholder = resolved.some((item) => item.placeholder);
-    const setRoleCommands = [
-        ...(needPlaceholder ? ["openclaw gateway call users.list --json"] : []),
-        ...resolved.map((item) => `openclaw gateway call users.setRole --params '${JSON.stringify({ profileId: item.profileId, role: item.role })}'`),
-        ...(needPlaceholder ? [PROFILE_STEP] : []),
-    ];
     return {
         ok: true,
         text: [
-            "Apply all three so Gateway sign-in scopes, the Gateway host role, and the Family Pack roster stay in sync:",
-            "",
-            "1. Gateway identityScopes:",
-            json({ gateway: { auth: { identityScopes } } }),
-            "",
-            "2. Gateway role:",
-            ...setRoleCommands,
-            "",
-            "3. Family roster:",
+            "Family roster only. Manage sign-in scopes and session sharing separately in OpenClaw.",
             json({ plugins: { entries: { "oc-family-pack": { config: { members: nextMembers } } } } }),
             "",
-            "4. Gateway role definitions. Apply this with the scopes above so an older `agents: \"*\"` block does not stay in place:",
-            json({ gateway: { roles: roleDefinitions(resolvedAgents.ids) } }),
         ].join("\n"),
     };
 }
@@ -554,87 +475,47 @@ export function formatAccessCheck(gateway, opts = {}) {
     }
     const scopes = record(record(record(gateway).auth).identityScopes);
     const lines = [];
-    const fixes = [];
+    const definitions = record(record(record(gateway).roles).definitions);
+    const agents = resolveHouseholdAgentIds(opts);
     let allOk = true;
     for (const member of members) {
         const name = memberNameOf(member);
         const roster = memberRoleOf(member);
         const login = memberLoginOf(member);
-        if (login === undefined) {
-            const id = record(member).gatewayProfileId;
-            if (typeof id !== "string" || !id.trim()) {
-                lines.push(`${name}: roster=${roster}, roster only`);
-                continue;
-            }
-            const linked = opts.profiles.some((profile) => profile.id === id.trim());
-            allOk &&= linked;
-            lines.push(`${name}: roster=${roster}, ${linked ? "native profile connected" : "native profile unavailable"}`);
+        const nativeId = record(member).gatewayProfileId;
+        if (!login && !(typeof nativeId === "string" && nativeId.trim())) {
+            lines.push(`${name}: roster=${roster}, roster only`);
             continue;
         }
-        const hasScopes = Array.isArray(scopes[login]);
-        const scopeRole = hasScopes ? scopeRoleOf(scopes[login]) : "unset";
-        const profile = matchGatewayProfile(member, login, opts.profiles);
-        const hostRole = opts.profiles === undefined
-            ? "unchecked"
-            : profile === undefined
-                ? "not signed in"
-                : typeof profile.role === "string" && profile.role.trim() !== ""
-                    ? profile.role.trim()
-                    : "guest";
-        const scopeOk = scopeRole === roster;
-        const hostOk = opts.profiles === undefined || hostRole === "not signed in" || hostRole === roster;
-        const ok = scopeOk && hostOk;
-        if (!ok) {
-            allOk = false;
-            fixes.push(`${login}=${roster}`);
-        }
-        lines.push(`${name} (${login}): roster=${roster}, identityScopes=${scopeRole}, Gateway role=${hostRole} (${ok ? "ok" : "mismatch"})`);
+        const profile = matchGatewayProfile(member, login ?? "", opts.profiles);
+        const hostRole = profile?.role?.trim() || String(record(record(gateway).roles).default ?? "");
+        const policy = record(definitions[hostRole]);
+        const others = record(policy.sessions).others;
+        const grants = login && Array.isArray(scopes[login]) ? scopes[login] : [];
+        const scopeRole = login ? scopeRoleOf(grants) : "native";
+        const isolated = "ids" in agents && Array.isArray(policy.agents) && policy.agents.length === 1 &&
+            policy.agents[0] === agents.ids[0] && (others === "none" || others === "invited");
+        const suitable = (values) => Array.isArray(values) && !values.includes("operator.admin") &&
+            (roster === "parent"
+                ? ["operator.write", "operator.approvals", "operator.sessions.write"].every(scope => values.includes(scope))
+                : values.length > 0 && values.every(scope => ["operator.read", "operator.sessions.read", "operator.sessions.write"].includes(scope)));
+        const ok = !!profile && isolated && suitable(policy.scopes) && (roster !== "kid" || policy.sandbox === "required") &&
+            (!login || suitable(grants));
+        allOk &&= ok;
+        lines.push(`${name} (${login ?? "native"}): roster=${roster}, identityScopes=${scopeRole}, Gateway role=${hostRole || "unknown"} (${ok ? "ok" : "review"})`);
     }
-    if (fixes.length > 0) {
-        lines.push("", `Run: openclaw family access role ${fixes.join(" ")}`);
-    }
-    const watched = members.filter((member) => {
-        const role = memberRoleOf(member);
-        return memberLoginOf(member) !== undefined && (role === "kid" || role === "guest");
-    });
-    if (watched.length > 0) {
-        const resolvedAgents = resolveHouseholdAgentIds(opts);
-        if ("error" in resolvedAgents) {
-            allOk = false;
-            lines.push(resolvedAgents.error);
-        }
-        else {
-            const definitions = record(record(record(gateway).roles).definitions);
-            const expected = [...resolvedAgents.ids].sort();
-            const listed = (role) => {
-                const agents = record(definitions[role]).agents;
-                if (agents === "*")
-                    return "*";
-                if (!Array.isArray(agents))
-                    return undefined;
-                return agents.map((id) => String(id).trim().toLowerCase()).filter((id) => id !== "").sort();
-            };
-            const same = (got) => Array.isArray(got) && got.length === expected.length && got.every((id, index) => id === expected[index]);
-            const problems = [];
-            if (watched.some((member) => memberRoleOf(member) === "kid")) {
-                const kid = record(definitions.kid);
-                if (!same(listed("kid")) || kid.sandbox !== "required")
-                    problems.push("kid");
-            }
-            if (watched.some((member) => memberRoleOf(member) === "guest") && !same(listed("guest")))
-                problems.push("guest");
-            if (problems.length > 0) {
-                allOk = false;
-                lines.push(`${problems.join(" and ")} must use agents ${expected.join(", ")}${problems.includes("kid") ? " and kid sandbox required" : ""}. Re-apply the roles from \`openclaw family access lan\`.`);
-            }
-        }
-    }
+    if (!allOk)
+        lines.push("Review profile links, scopes, household agent, sandbox and session invitations in OpenClaw. Preserve work roles.");
     return { ok: allOk, text: lines.join("\n") };
 }
 /** `openclaw family access [mode]`: report with no mode, otherwise print that mode's setup. */
 export function runAccess(gateway, mode, input, opts) {
     if (outsideSignIn(gateway))
         return { ok: false, text: OUTSIDE };
+    if (mode === "lan" && (Object.keys(record(record(gateway).roles)).length ||
+        Object.keys(record(record(record(gateway).auth).identityScopes)).length)) {
+        return { ok: false, text: "Existing OpenClaw access policy detected. Preserve roles and sign-in scopes. Use family access guest-preset for separate household profiles or family access check to review access." };
+    }
     if (mode === "role")
         return planAccessRole(gateway, input, opts);
     if (mode === "check")

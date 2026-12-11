@@ -12,6 +12,7 @@ const DATES = ["2026-09-28", "2026-09-29", "2026-09-30", "2026-10-01", "2026-10-
 function week(): WeekPayload {
   return {
     mode: "demo",
+    householdAgentId: "guide",
     range: { start: DATES[0] ?? "", end: DATES[6] ?? "", timezone: "UTC" },
     today: "2026-09-30",
     days: DATES.map((date) => ({
@@ -1013,7 +1014,7 @@ describe("family page", { concurrency: 1 }, () => {
     assert.equal(text.includes("Weather is not set up."), true);
   });
 
-  test("kid and guest viewers only see the household agent in the chat strip, while parents see every non-system agent", async () => {
+  test("the Family chat strip stays on the household agent for kids and parents", async () => {
     const fleet = [
       { id: "household", kind: "assistant", name: "Household", identity: { name: "Household" } },
       { id: "coding", kind: "assistant", name: "Coding", identity: { name: "Coding" } },
@@ -1036,7 +1037,12 @@ describe("family page", { concurrency: 1 }, () => {
     });
     await flush();
     const parentButtons = [...parentPage.container.querySelectorAll<HTMLButtonElement>("button.ocfp-agent")].map((btn) => btn.textContent);
-    assert.deepEqual(parentButtons, ["Household", "Coding"]);
+    assert.deepEqual(parentButtons, ["Household"]);
+    assert.equal(parentPage.calls.some(([method]) => method === "board.get" || method === "board.widget.put"), false);
+    const { householdAgentId, ...unassigned } = week();
+    const unset = mountPage({ agents: [fleet[1]!], defaultAgentId: "coding", result: unassigned });
+    await flush();
+    assert.equal(unset.container.querySelector("button.ocfp-agent"), null);
   });
 });
 

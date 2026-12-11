@@ -1,7 +1,8 @@
 import { parseConfig } from "./config.js";
 import { accessModeFor, detectAccess } from "./access.js";
 import { familyConfig } from "./setup.js";
-import { parseCaddyResetOptions, probeCaddyReset, resetCaddyPassword, validProxyPassword } from "./caddy-password.js";
+import { validProxyPassword } from "./directory-contract.js";
+import { parseCaddyResetOptions, probeCaddyReset, resetCaddyPassword } from "./caddy-password.js";
 import { describeCaddy } from "./proxy-setup.js";
 export const CADDY_NEXT = "Optional Caddy password resets: run openclaw family access caddy to check or configure the bundled provider.";
 export function hasCaddyOptions(opts) {

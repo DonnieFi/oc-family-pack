@@ -1,10 +1,10 @@
+import { deliveryRow, pollDelivery } from "./delivery.js";
 import { alertDeliveryFailure } from "./briefs.js";
 import { longDay } from "./brief.js";
 import { DEMO_CALENDARS, DEMO_MEMBERS } from "./demo.js";
 import { afterSchoolLines, dayIsClosed, dueHousehold, householdMessage, inclusiveDays, morningLines, sundayOnOrAfter, weekendLines, } from "./household.js";
 import { buildSchedule, readEvents } from "./schedule.js";
 import { addDays, localDate } from "./week.js";
-const TICK_MS = 60_000;
 const TITLE = { morning: "Morning", "after-school": "After school", weekend: "Weekend" };
 function minutesOf(instant, timezone) {
     const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
@@ -63,20 +63,6 @@ function itemsOf(output, details) {
     }
     return items;
 }
-function rowOf(key, target, outcome, targetKind) {
-    const kind = "household";
-    const base = { deliveryKey: key, kind, target, targetKind };
-    switch (outcome.status) {
-        case "sent":
-            return { ...base, status: "sent", receiptJson: JSON.stringify(outcome.receipt) };
-        case "partial":
-            return { ...base, status: "partial", errorKind: outcome.errorKind, errorDetail: outcome.detail, receiptJson: JSON.stringify(outcome.receipt) };
-        case "claimed":
-            return { ...base, status: "unknown", errorKind: "other", errorDetail: "host already holds this delivery key (claimed)" };
-        default:
-            return { ...base, status: outcome.status, errorKind: outcome.errorKind, errorDetail: outcome.detail };
-    }
-}
 function alertLine(kind, date, status) {
     const name = kind === "morning" ? "morning brief" : kind === "after-school" ? "after-school brief" : "weekend preview";
     const what = `The ${name} for ${longDay(date)}`;
@@ -119,15 +105,23 @@ async function defaultDetails(deps, start, end) {
         return undefined;
     }
 }
+function morningRecipient(member) {
+    return member.role === "parent" && member.discordId !== undefined && (member.reminders ?? "off") !== "off";
+}
 async function sendOne(deps, store, job, target, targetId, message, outcome) {
     const key = job.kind === "morning" ? `${job.key}:${targetId}` : job.key;
     if (await store.deliveryDone(key))
         return;
+    if ("member" in target) {
+        const member = (deps.config.demo ? DEMO_MEMBERS : deps.config.members).find(m => m.id === target.member);
+        if (!member || !morningRecipient(member))
+            return;
+    }
     const result = outcome ?? (await deps.deliver(target, [message], key));
-    const row = rowOf(key, targetId, result, "member" in target ? "member" : "channel");
+    const row = deliveryRow(key, "household", targetId, result, "member" in target ? "member" : "channel");
     await store.appendDeliveryLog(row);
     if (row.status !== "sent") {
-        deps.log(`oc-family-pack: household brief ${key} logged ${row.status} (${row.errorKind})`);
+        deps.log(`oc-family-pack: household brief ${job.kind} logged ${row.status} (${row.errorKind})`);
         await alertDeliveryFailure(deps, store, "household", targetId, (status) => alertLine(job.kind, job.date, status));
     }
 }
@@ -165,7 +159,7 @@ async function runJob(deps, store, job, now) {
     const message = householdMessage(TITLE[job.kind], lines);
     if (job.kind === "morning") {
         const members = deps.config.demo ? DEMO_MEMBERS : deps.config.members;
-        for (const parent of members.filter((member) => member.role === "parent" && member.discordId !== undefined && (member.reminders ?? "off") !== "off")) {
+        for (const parent of members.filter(morningRecipient)) {
             await sendOne(deps, store, job, { member: parent.id }, parent.id, message, undefined);
         }
         return;
@@ -192,25 +186,5 @@ export async function householdTick(deps, now) {
 }
 /** Polls every minute from now; ticks never overlap. Returns the stop function. */
 export function startHouseholds(deps, now = Date.now) {
-    if (deps.config.demo)
-        return () => { };
-    let running = false;
-    const tick = async () => {
-        if (running)
-            return;
-        running = true;
-        try {
-            await householdTick(deps, now());
-        }
-        catch (error) {
-            deps.log(`oc-family-pack: household tick failed: ${error instanceof Error ? error.name : "error"}`);
-        }
-        finally {
-            running = false;
-        }
-    };
-    void tick();
-    const timer = setInterval(() => void tick(), TICK_MS);
-    timer.unref?.();
-    return () => clearInterval(timer);
+    return pollDelivery("household", deps, householdTick, now);
 }

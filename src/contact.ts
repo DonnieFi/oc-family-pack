@@ -1,3 +1,4 @@
+import { requesterFromFacts, type ToolCallContext } from "./requester.ts";
 import { Type } from "typebox";
 import { DEMO_MEMBERS } from "./demo.ts";
 import { resolveMemberReference } from "./person.ts";
@@ -15,7 +16,7 @@ export const FamilyContactSchema = Type.Object(
 const OPERATOR_ONLY = "Only the operator can look up a contact.";
 const NEED_ID = "Say which person, by their id or name.";
 
-export type ContactFacts = { senderIsOwner?: boolean | undefined };
+export type ContactFacts = ToolCallContext;
 
 export type ContactCard = { id: string; name: string; email?: string; phone?: string; discordId?: string; devices?: { id: string; label: string }[] };
 
@@ -25,8 +26,8 @@ export type ContactCard = { id: string; name: string; email?: string; phone?: st
  * context, and it is ignored: the host documents it as conversation-read
  * visibility, not an authorization grant.
  */
-export function contactAuthority(facts: { senderIsOwner?: boolean | undefined; conversationReadOrigin?: string | undefined }): boolean {
-  return facts.senderIsOwner === true;
+export function contactAuthority(facts: ContactFacts): boolean {
+  return facts.senderIsOwner === true && requesterFromFacts([], { channel: facts.messageChannel, sessionKey: facts.sessionKey }).from !== "voice";
 }
 
 function roster(config: Config): readonly MemberConfig[] {

@@ -13,14 +13,15 @@ import { weekMethod } from "./week-method.ts";
 import { familyGrant } from "./grant.ts";
 import { CALENDAR_DELETE_TOOL, CALENDAR_MOVE_TOOL, CALENDAR_UPDATE_TOOL, CalendarDeleteInputSchema, CalendarMoveInputSchema, CalendarUpdateInputSchema } from "./calendar-change.ts";
 import { CALENDAR_CREATE_TOOL, CalendarCreateInputSchema } from "./calendar-create.ts";
+import type { ToolCallContext } from "./requester.ts";
 import { registerCalendarWrite, type CalendarWriteApi } from "./calendar-tools.ts";
 import { pageWrite } from "./page-write.ts";
 import { pageWriteMethod } from "./page-write-method.ts";
 import { todayViewMethod } from "./today-view-method.ts";
-import { briefDirectory, startBriefs } from "./briefs.ts";
-import { deliver } from "./discord-delivery.ts";
+import { startBriefs } from "./briefs.ts";
+import { bindDelivery } from "./discord-delivery.ts";
 import { SET_REMINDER_MODE_TOOL, SetReminderModeSchema, reminderTool, startReminders } from "./reminders.ts";
-import { FAMILY_CONTACT_TOOL, FamilyContactSchema, contactAuthority, familyContact } from "./contact.ts";
+import { FAMILY_CONTACT_TOOL, FamilyContactSchema, familyContact } from "./contact.ts";
 import { DIRECTORY_METHOD, DIRECTORY_PREVIEW_METHOD, PROXY_PASSWORD_METHOD } from "./directory-contract.ts";
 import { configuredProxyPasswordReset, proxyPasswordMethod } from "./proxy-password.ts";
 import { resetCaddyPassword } from "./caddy-password.ts";
@@ -96,96 +97,49 @@ const plugin = defineFeaturePlugin({
     const accessMode = accessModeFor(api.config?.gateway, parsedConfig.accessMode);
     const config = accessMode === undefined ? parsedConfig : { ...parsedConfig, accessMode };
     if (api.registrationMode === "full") {
-      // Polls Google for edits made outside the page; like the store, it runs only in a live Gateway.
-      let stopWatch: (() => void) | undefined;
-      api.registerService({
-        id: "calendar-watch",
-        start(ctx) {
-          stopWatch = watchCalendars({ config, runGog: execGog(), events, logger: ctx.logger, grant: familyGrant });
-        },
-        stop() {
-          stopWatch?.();
-          stopWatch = undefined;
-        },
-      });
-    }
-    const summaryChannel = config.summaryChannel;
-    if (api.registrationMode === "full" && summaryChannel !== undefined) {
-      // The daily and weekly briefs: a minute poll in the live Gateway, posted through the host's durable outbound.
-      let stopBriefs: (() => void) | undefined;
-      api.registerService({
-        id: "family-briefs",
-        async start(ctx) {
+      type Service = Parameters<typeof api.registerService>[0];
+      type Context = Parameters<Service["start"]>[0];
+      const register = (id: string, start: (ctx: Context) => Promise<() => void> | (() => void)) => {
+        let stop: (() => void) | undefined;
+        api.registerService({
+          id,
+          async start(ctx) { stop = await start(ctx); },
+          stop() { stop?.(); stop = undefined; },
+        });
+      };
+      register("calendar-watch", ctx => watchCalendars({ config, runGog: execGog(), events, logger: ctx.logger, grant: familyGrant }));
+      const agent = briefSenderAgentId(config, api.config);
+      if (!agent) {
+        api.logger.warn("Family delivery paused. Choose a household agent with openclaw family setup --agent ID.");
+      } else {
+        const delivery = async (ctx: Context) => {
           const { sendDurableMessageBatch } = await import("openclaw/plugin-sdk/channel-outbound");
-          const { resolveAgentIdentity, listAgentIds } = await import("openclaw/plugin-sdk/agent-runtime");
-          const garbage = createGarbageFeed(fetch, { log: (line) => ctx.logger.warn(line) });
-          const directory = { ...briefDirectory(config), agentId: briefSenderAgentId(config, ctx.config) };
-          stopBriefs = startBriefs({
-            config,
-            store: () => store,
-            deliver: (target, messages, key) => deliver(sendDurableMessageBatch, ctx.config, directory, target, messages, key),
-            agentName: async () => {
-              return resolveBriefAgentName(ctx.config, (cfg) => briefSenderAgentId(config, cfg), resolveAgentIdentity, listAgentIds);
-            },
-            readWeather: async () => {
-              const state = await readEcWeather(config.location, undefined, Date.now(), { timezone: config.timezone });
-              return state.status === "ok" ? state.data : undefined;
-            },
-            garbageTomorrow: async (now) => (config.garbageIcsUrl === undefined ? undefined : garbage.tomorrow(config.garbageIcsUrl, config.timezone, now)),
-            log: (line) => ctx.logger.warn(line),
+          return {
+            config, store: () => store, log: (line: string) => ctx.logger.warn(line),
+            deliver: bindDelivery(sendDurableMessageBatch, ctx.config, config, agent),
+          };
+        };
+        if (config.summaryChannel !== undefined) {
+          register("family-briefs", async ctx => {
+            const { resolveAgentIdentity, listAgentIds } = await import("openclaw/plugin-sdk/agent-runtime");
+            const deps = await delivery(ctx);
+            const garbage = createGarbageFeed(fetch, { log: deps.log });
+            return startBriefs({
+              ...deps,
+              agentName: async () => resolveBriefAgentName(ctx.config, () => agent, resolveAgentIdentity, listAgentIds),
+              readWeather: async () => {
+                const state = await readEcWeather(config.location, undefined, Date.now(), { timezone: config.timezone });
+                return state.status === "ok" ? state.data : undefined;
+              },
+              garbageTomorrow: async now => config.garbageIcsUrl === undefined ? undefined : garbage.tomorrow(config.garbageIcsUrl, config.timezone, now),
+            });
           });
-        },
-        stop() {
-          stopBriefs?.();
-          stopBriefs = undefined;
-        },
-      });
-    }
-    if (api.registrationMode === "full") {
-      // Event reminders: the same minute poll, one send per owner, held through quiet hours.
-      let stopReminders: (() => void) | undefined;
-      api.registerService({
-        id: "family-reminders",
-        async start(ctx) {
-          const { sendDurableMessageBatch } = await import("openclaw/plugin-sdk/channel-outbound");
-          const directory = { ...briefDirectory(config), agentId: briefSenderAgentId(config, ctx.config) };
-          stopReminders = startReminders({
-            config,
-            store: () => store,
-            deliver: (target, messages, key) => deliver(sendDurableMessageBatch, ctx.config, directory, target, messages, key),
-            log: (line) => ctx.logger.warn(line),
-          });
-        },
-        stop() {
-          stopReminders?.();
-          stopReminders = undefined;
-        },
-      });
-    }
-    if (
-      api.registrationMode === "full" &&
-      (config.morningTime !== undefined || config.afterSchoolTime !== undefined || config.weekendPreviewTime !== undefined)
-    ) {
-      // Morning, after-school, and weekend briefs. Off unless a clock time is set. Calendar only: no mail account.
-      let stopHousehold: (() => void) | undefined;
-      api.registerService({
-        id: "family-household",
-        async start(ctx) {
-          const { sendDurableMessageBatch } = await import("openclaw/plugin-sdk/channel-outbound");
-          const directory = { ...briefDirectory(config), agentId: briefSenderAgentId(config, ctx.config) };
-          stopHousehold = startHouseholds({
-            config,
-            store: () => store,
-            deliver: (target, messages, key) => deliver(sendDurableMessageBatch, ctx.config, directory, target, messages, key),
-            runGog: execGog(),
-            log: (line) => ctx.logger.warn(line),
-          });
-        },
-        stop() {
-          stopHousehold?.();
-          stopHousehold = undefined;
-        },
-      });
+        }
+        register("family-reminders", async ctx => startReminders(await delivery(ctx)));
+        if (config.morningTime !== undefined || config.afterSchoolTime !== undefined || config.weekendPreviewTime !== undefined) {
+          register("family-household", async ctx => startHouseholds({ ...await delivery(ctx), runGog: execGog() }));
+        }
+      }
     }
     // The four calendar write tools and their before_tool_call approval hook, registered together.
     const writeApi: CalendarWriteApi = {
@@ -194,7 +148,7 @@ const plugin = defineFeaturePlugin({
     };
     registerCalendarWrite(writeApi, { config, runGog: execGog(), grant: familyGrant, log: () => store });
     api.registerTool(
-      (ctx: { messageChannel?: string; sessionKey?: string; requesterSenderId?: string; senderIsOwner?: boolean; conversationReadOrigin?: string }) =>
+      (ctx: ToolCallContext) =>
         reminderTool(config, () => store, {
           channel: ctx.messageChannel,
           sessionKey: ctx.sessionKey,
@@ -205,8 +159,7 @@ const plugin = defineFeaturePlugin({
       { name: SET_REMINDER_MODE_TOOL, optional: true },
     );
     api.registerTool(
-      (ctx: { senderIsOwner?: boolean; conversationReadOrigin?: string }) =>
-        familyContact(config, { senderIsOwner: contactAuthority(ctx) }),
+      (ctx: ToolCallContext) => familyContact(config, ctx),
       { name: FAMILY_CONTACT_TOOL, optional: true },
     );
     // The week is a Gateway method, not a feature query, because only a Gateway
@@ -223,13 +176,7 @@ const plugin = defineFeaturePlugin({
     api.registerGatewayMethod(WEEK_METHOD, weekMethod(familyWeek(config, {
       grant: familyGrant,
       identity: () => store,
-      householdAgentId: () => {
-        try {
-          return briefSenderAgentId(config, api.config);
-        } catch {
-          return undefined;
-        }
-      },
+      householdAgentId: () => briefSenderAgentId(config, api.config),
     }), config), { scope: "operator.sessions.read" });
     api.registerGatewayMethod(
       TODAY_VIEW_METHOD,
@@ -245,7 +192,7 @@ const plugin = defineFeaturePlugin({
     const resetProxyPassword = caddy
       ? (login: string, password: string) => resetCaddyPassword(caddy, login, password)
       : configuredProxyPasswordReset();
-    api.registerGatewayMethod(DIRECTORY_METHOD, directoryMethod(directoryConfig, directoryRaw, resetProxyPassword !== undefined), { scope: "operator.write" });
+    api.registerGatewayMethod(DIRECTORY_METHOD, directoryMethod(directoryConfig, directoryRaw, resetProxyPassword !== undefined, () => store?.reminderModes()), { scope: "operator.write" });
     if (resetProxyPassword !== undefined) {
       api.registerGatewayMethod(PROXY_PASSWORD_METHOD, proxyPasswordMethod(directoryConfig, resetProxyPassword), { scope: "operator.admin" });
     }
@@ -350,7 +297,7 @@ metadata.tools.push(
     name: FAMILY_CONTACT_TOOL,
     optional: true,
     label: "Contact",
-    description: "Look up one family member by id. Only the operator may use this. Returns that person's id and name, plus email and Discord id when they are set. It does not list the family.",
+    description: "Look up one person by ID, login, name or alias. Operator only. Excludes voice callers. Returns available contact details and device labels.",
     parameters: { ...FamilyContactSchema },
   },
 );

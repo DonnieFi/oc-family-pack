@@ -19,12 +19,12 @@ test("missing, invalid output, and permission errors stay distinct", async () =>
   assert.equal((await probeCaddy(async () => ({ stdout: "not caddy" }), "linux")).status, "unknown");
   assert.equal((await probeCaddy(async () => { throw Object.assign(new Error(), { code: "EACCES" }); }, "linux")).status, "unknown");
 });
-test("installation is explicit, idempotent, Windows-only, and rechecks availability", async () => {
+test("installation is explicit, idempotent, and rechecks availability", async () => {
   const calls: string[][] = [];
   const run: ProxyRunner = async (file, args) => { calls.push([file, ...args]); return { stdout: file === "winget.exe" ? "installed" : "v2.11.9" }; };
   assert.equal((await installCaddy(run, { status: "missing" }, false, "win32")).ok, false);
   assert.equal((await installCaddy(run, { status: "unknown" }, true, "win32")).ok, false);
-  assert.equal((await installCaddy(run, { status: "missing" }, true, "linux")).ok, false);
+  assert.equal((await installCaddy(run, { status: "missing" }, true, "freebsd")).ok, false);
   assert.equal(calls.length, 0);
   assert.equal((await installCaddy(run, { status: "missing" }, true, "win32")).ok, true);
   assert.equal(calls[0]?.[0], "winget.exe");
@@ -51,3 +51,16 @@ test("proxy preflight requires valid HTTPS, rejects anonymous access and never r
   assert.equal((await verifyProxy(async () => 200, { ...input, url: "http://example.test" })).ok, false);
   assert.equal((await verifyProxy(async () => 200, { ...input, url: "https://example.test/path" })).ok, false);
 });
+
+for (const platform of ["linux", "darwin"] as const) {
+  test(platform + " installs Caddy and requires a verified version", async () => {
+    const calls: string[][] = [];
+    const result = await installCaddy(async (file, args) => {
+      calls.push([file, ...args]);
+      return { stdout: "v2.10.1" };
+    }, { status: "missing" }, true, platform);
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls, [platform === "linux" ? ["apt-get", "install", "-y", "--no-remove", "caddy"] : ["brew", "install", "caddy"], ["caddy", "version"]]);
+    assert.equal((await installCaddy(async () => ({ stdout: "" }), { status: "missing" }, true, platform)).ok, false);
+  });
+}
