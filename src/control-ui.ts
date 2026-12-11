@@ -219,35 +219,77 @@ function watchRequest<T>(
  * request that does not answer `{ seeded }` does nothing. A kid, who cannot
  * write, is not asked and does not consume the seed.
  */
-export async function settleTodayHome(host: ControlUiHost, onPrompt: (show: boolean) => void): Promise<void> {
+type TodayHomeTarget = { sessionKey: string; agentId: string };
+
+/** Plugin activation can precede agents.list. Wait for its target instead of guessing main. */
+function startTodayHome(host: ControlUiHost, onPrompt: (target: TodayHomeTarget | null) => void, signal = host.signal): () => void {
+  let started = false;
+  let unsubscribe: (() => void) | undefined;
+  const stop = () => {
+    unsubscribe?.();
+    unsubscribe = undefined;
+    signal.removeEventListener("abort", stop);
+  };
+  const ready = () => {
+    if (started || signal.aborted || !host.connection.connected || !host.agents.defaultId?.trim()) return;
+    started = true;
+    stop();
+    void settleTodayHome(host, onPrompt, signal);
+  };
+  if (!signal.aborted) {
+    signal.addEventListener("abort", stop, { once: true });
+    unsubscribe = host.subscribe(ready);
+    // A host may notify synchronously while subscribing.
+    if (started) stop();
+    else ready();
+  }
+  return stop;
+}
+
+export async function settleTodayHome(host: ControlUiHost, onPrompt: (target: TodayHomeTarget | null) => void, signal = host.signal): Promise<void> {
   try {
-    if (host.signal?.aborted) return;
+    if (signal.aborted) return;
     if (!host.connection?.canRead || !host.connection.canWrite || typeof host.request !== "function") {
-      onPrompt(false);
+      onPrompt(null);
       return;
     }
+    const agentId = host.agents.defaultId?.trim();
+    const alias = homeSessionKey(agentId);
+    if (!agentId || !alias) {
+      onPrompt(null);
+      return;
+    }
+    // Home may belong to another operator. Resolve visibility before reading its board
+    // or consuming the shared seed; never substitute the currently selected chat.
+    const resolved = await host.request<{ ok: boolean; key?: string; agentId?: string }>("sessions.resolve", {
+      key: host.sessions.normalizeKey(alias), agentId, allowMissing: true,
+    });
+    if (signal.aborted || !resolved.ok || !resolved.key || !resolved.agentId) {
+      onPrompt(null);
+      return;
+    }
+    const target = { sessionKey: resolved.key, agentId: resolved.agentId };
     const seeded = seededFlag(await host.request(TODAY_HOME_METHOD, {}));
-    if (host.signal?.aborted || seeded === undefined) {
-      onPrompt(false);
+    if (signal.aborted || seeded === undefined) {
+      onPrompt(null);
       return;
     }
-    const sessionKey = homeSessionKey(host.agents?.defaultId);
-    const widgets = widgetsOf(await host.request("board.get", { sessionKey }));
-    if (host.signal?.aborted || widgets === undefined) {
-      onPrompt(false);
+    const widgets = widgetsOf(await host.request("board.get", target));
+    if (signal.aborted || widgets === undefined) {
+      onPrompt(null);
       return;
     }
     const decision = todayHomeDecision({ canWrite: true, seeded, widgets });
     if (decision === "place") {
-      await host.request("board.widget.put", todayPutParams(sessionKey));
-      if (host.signal?.aborted) return;
+      await host.request("board.widget.put", { ...todayPutParams(target.sessionKey), agentId: target.agentId });
+      if (signal.aborted) return;
       await host.request(TODAY_HOME_METHOD, { claim: true });
-      onPrompt(false);
+      onPrompt(null);
       return;
     }
-    onPrompt(decision === "prompt");
+    onPrompt(decision === "prompt" ? target : null);
   } catch {
-    onPrompt(false);
+    onPrompt(null);
   }
 }
 
@@ -369,13 +411,13 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
   /** The brief line stays off during the first load and when the week is denied. */
   let showDelivery = false;
   let deliveryView: { line: string; failed: boolean } | undefined;
-  let showTodayPin = false;
+  let todayPinTarget: TodayHomeTarget | null = null;
   let viewKind: Load["kind"] = "loading";
   const pinLine = h("p", { class: "ocfp-today-pin" });
 
   function syncTodayPin() {
     pinLine.remove();
-    if (!showTodayPin || viewKind === "loading" || viewKind === "denied") return;
+    if (!todayPinTarget || viewKind === "loading" || viewKind === "denied") return;
     const button = on(h("button", { type: "button", class: "ocfp-btn ocfp-btn-today" }, "Pin Today on Home"), "click", () => {
       void pinToday();
     });
@@ -384,10 +426,12 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
   }
 
   async function pinToday() {
+    const target = todayPinTarget;
+    if (!target || !host.connection.canRead || !host.connection.canWrite) return;
     try {
-      await host.request("board.widget.put", todayPutParams(homeSessionKey(host.agents?.defaultId)));
+      await host.request("board.widget.put", { ...todayPutParams(target.sessionKey), agentId: target.agentId });
       if (!alive()) return;
-      showTodayPin = false;
+      todayPinTarget = null;
       syncTodayPin();
     } catch {
       // The button stays. Opening the page again tries once more.
@@ -1201,11 +1245,11 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
   renderAgents();
   watchWeek();
   loadDelivery();
-  void settleTodayHome(host, (show) => {
+  const stopTodayHome = startTodayHome(host, (target) => {
     if (!alive()) return;
-    showTodayPin = show;
+    todayPinTarget = target;
     syncTodayPin();
-  });
+  }, lifetime);
 
   return {
     update(next: ControlUiViewContext) {
@@ -1223,6 +1267,7 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
       pageAbort.abort();
       stopWatching();
       stopHost();
+      stopTodayHome();
       closeDialog();
       for (const handle of agentHandles) handle.dispose();
       root.remove();
@@ -1330,6 +1375,6 @@ export default defineControlUiPlugin({
     host.ui.registerNavigation({ id: PEOPLE_PAGE_ID, label: "People", page: { id: PEOPLE_PAGE_ID }, icon: "users" });
     host.ui.registerPage({ id: PEOPLE_PAGE_ID, label: "People", mount: mountPeoplePage });
     host.ui.registerWidget({ id: TODAY_WIDGET_ID, label: "Today", mount: mountTodayWidget as unknown as ControlUiWidget["mount"] });
-    void settleTodayHome(host, () => {});
+    return startTodayHome(host, () => {});
   },
 });

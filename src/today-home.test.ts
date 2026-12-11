@@ -18,8 +18,8 @@ test("Today is placed once, then a missing card is a prompt only for someone who
 });
 
 test("the Home session is the default agent's main session, and the pin is the family Today widget", () => {
-  assert.equal(homeSessionKey(null), "agent:main:main");
-  assert.equal(homeSessionKey("  "), "agent:main:main");
+  assert.equal(homeSessionKey(null), undefined);
+  assert.equal(homeSessionKey("  "), undefined);
   assert.equal(homeSessionKey("guide"), "agent:guide:main");
   assert.deepEqual(todayPutParams("agent:main:main"), {
     sessionKey: "agent:main:main",
