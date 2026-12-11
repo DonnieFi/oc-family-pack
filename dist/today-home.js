@@ -2,10 +2,10 @@ import { TODAY_WIDGET_ID } from "./contract.js";
 export const TODAY_HOME_METHOD = "family.todayHome";
 export const TODAY_HOME_NAME = "family-today";
 export const TODAY_KIND = `oc-family-pack:${TODAY_WIDGET_ID}`;
-/** The main session Home reads. An unset agent is the default `main` agent. */
+/** A Home alias for the host to normalize; no target exists until its default agent is known. */
 export function homeSessionKey(agentId) {
-    const id = typeof agentId === "string" && agentId.trim() !== "" ? agentId.trim() : "main";
-    return `agent:${id}:main`;
+    const id = agentId?.trim();
+    return id ? `agent:${id}:main` : undefined;
 }
 export function todayPutParams(sessionKey) {
     return {

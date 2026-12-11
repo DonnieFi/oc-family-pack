@@ -98,6 +98,7 @@ function mountPage(options: {
   create?: () => Promise<string | null>;
   agents?: { id: string; kind: string; name: string; identity?: { name: string } }[];
   defaultAgentId?: string | null;
+  normalizeSessionKey?: (key: string) => string;
 }) {
   const { document, Event } = installDom(options.mode ?? "dark");
   const container = document.createElement("div");
@@ -105,6 +106,7 @@ function mountPage(options: {
   const signal = new AbortController();
   mounted.push(signal);
   const listeners = new Map<string, (payload: unknown) => void>();
+  const hostListeners = new Set<() => void>();
   let requests = 0;
   let creates = 0;
   let opens: string[] = [];
@@ -144,11 +146,14 @@ function mountPage(options: {
       listeners.set(event, listener);
       return () => listeners.delete(event);
     },
-    subscribe: () => () => {},
+    subscribe: (listener: () => void) => {
+      hostListeners.add(listener);
+      return () => hostListeners.delete(listener);
+    },
     sessions: {
       rows: [],
       selectedKey: "",
-      normalizeKey: (key: string) => key,
+      normalizeKey: options.normalizeSessionKey ?? ((key: string) => key),
       refresh: async () => {},
       observe: (_query: unknown, listener: Listen) => {
         options.observe?.(listener);
@@ -197,6 +202,7 @@ function mountPage(options: {
     signal,
     view,
     host: host as unknown as ControlUiHost,
+    notifyHost: () => { for (const listener of hostListeners) listener(); },
     counts: () => ({ requests, creates, opens, sessionDisposes }),
     calls,
     dialogs,
@@ -663,8 +669,10 @@ describe("family page", { concurrency: 1 }, () => {
   test("a fresh Home gets Today once", async () => {
     const calls: unknown[][] = [];
     const page = mountPage({
+      defaultAgentId: "guide",
       request: (method: unknown, params: unknown) => {
         calls.push([method, params]);
+        if (method === "sessions.resolve") return Promise.resolve({ ok: true, key: "agent:guide:main", agentId: "guide" });
         if (method === "family.todayHome") return Promise.resolve({ seeded: false });
         if (method === "board.get") return Promise.resolve({ widgets: [] });
         return Promise.resolve(week());
@@ -682,8 +690,11 @@ describe("family page", { concurrency: 1 }, () => {
   test("a Home that already had Today, then lost it, offers to pin it again", async () => {
     const calls: unknown[][] = [];
     const page = mountPage({
+      defaultAgentId: "guide",
+      normalizeSessionKey: () => "agent:guide:home",
       request: (method: unknown, params: unknown) => {
         calls.push([method, params]);
+        if (method === "sessions.resolve") return Promise.resolve({ ok: true, key: "agent:guide:home", agentId: "guide" });
         if (method === "family.todayHome") return Promise.resolve({ seeded: true });
         if (method === "board.get") return Promise.resolve({ widgets: [] });
         return Promise.resolve(week());
@@ -693,10 +704,80 @@ describe("family page", { concurrency: 1 }, () => {
     const button = [...page.container.querySelectorAll("button")].find((item) => item.textContent === "Pin Today on Home");
     assert.ok(button);
     assert.equal(page.container.textContent?.includes("Today isn't on Home."), true);
+    // The prompt owns its target even if the default agent changes before the click.
+    Object.defineProperty(page.host.agents, "defaultId", { value: "another-agent" });
     button.click();
     await flush();
     assert.equal(calls.some((call) => call[0] === "board.widget.put"), true);
     assert.equal(page.container.textContent?.includes("Pin Today on Home"), false);
+    assert.deepEqual(calls.find(([method]) => method === "sessions.resolve"), [
+      "sessions.resolve", { key: "agent:guide:home", agentId: "guide", allowMissing: true },
+    ]);
+    assert.deepEqual(calls.find(([method]) => method === "board.get")?.[1], {
+      sessionKey: "agent:guide:home", agentId: "guide",
+    });
+    assert.equal((calls.find(([method]) => method === "board.widget.put")?.[1] as { sessionKey: string }).sessionKey, "agent:guide:home");
+  });
+
+  test("an inaccessible Home does not read its board or consume the shared seed", async () => {
+    const calls: unknown[][] = [];
+    const page = mountPage({
+      defaultAgentId: "guide",
+      request: async (method, params) => {
+        calls.push([method, params]);
+        if (method === "sessions.resolve") return { ok: false };
+        if (method === "family.todayHome") return { seeded: false };
+        if (method === "board.get") return { widgets: [] };
+        return week();
+      },
+    });
+    await flush();
+    assert.equal(calls.some(([method]) => ["board.get", "board.widget.put", "family.todayHome"].includes(String(method))), false);
+    assert.equal(page.container.textContent?.includes("Pin Today on Home"), false);
+  });
+
+  test("an unknown default agent does not invent a main Home", async () => {
+    const calls: unknown[][] = [];
+    mountPage({
+      request: async (method, params) => {
+        calls.push([method, params]);
+        if (method === "family.todayHome") return { seeded: false };
+        if (method === "board.get") return { widgets: [] };
+        return week();
+      },
+    });
+    await flush();
+    assert.equal(calls.some(([method]) => ["sessions.resolve", "board.get", "board.widget.put", "family.todayHome"].includes(String(method))), false);
+  });
+
+  test("Home placement waits for the default agent and settles once", async () => {
+    const page = mountPage({
+      request: async (method) => {
+        if (method === "sessions.resolve") return { ok: true, key: "agent:guide:main", agentId: "guide" };
+        if (method === "family.todayHome") return { seeded: false };
+        if (method === "board.get") return { widgets: [] };
+        return week();
+      },
+    });
+    await flush();
+    assert.equal(page.calls.some(([method]) => method === "sessions.resolve"), false);
+    Object.defineProperty(page.host.agents, "defaultId", { value: "guide" });
+    page.notifyHost();
+    await flush();
+    page.notifyHost();
+    await flush();
+    assert.equal(page.calls.filter(([method]) => method === "sessions.resolve").length, 1);
+    assert.equal(page.calls.filter(([method]) => method === "board.widget.put").length, 1);
+  });
+
+  test("leaving the Family page cancels waiting for its Home target", async () => {
+    const page = mountPage({});
+    await flush();
+    page.view.dispose();
+    Object.defineProperty(page.host.agents, "defaultId", { value: "guide" });
+    page.notifyHost();
+    await flush();
+    assert.equal(page.calls.some(([method]) => method === "sessions.resolve"), false);
   });
 
   test("a failed load names the failure, offers Try again, and shows the raw error", async () => {
@@ -1105,6 +1186,7 @@ test("the latest brief is one quiet line at the end of the stack, above the chat
 test("the today widget is a second surface and renders only the highlight lines", async () => {
   const widgets: { id: string; label: string }[] = [];
   familyUi.activate({
+    signal: AbortSignal.abort(),
     ui: {
       registerNavigation() {},
       registerPage() {},
@@ -1258,7 +1340,11 @@ describe("calendar freshness", { concurrency: 1 }, () => {
 
   test("calendar-changed refetches the week in place and keeps focus on the same event", async () => {
     let answer = week();
-    const page = mountPage({ request: () => Promise.resolve(answer) });
+    let weekReads = 0;
+    const page = mountPage({ request: (method) => {
+      if (method === "family.week") weekReads += 1;
+      return Promise.resolve(answer);
+    } });
     await flush();
     let active: Element | null = null;
     Object.defineProperty(page.document, "activeElement", { get: () => active, configurable: true });
@@ -1272,7 +1358,7 @@ describe("calendar freshness", { concurrency: 1 }, () => {
       if (answer.calendar.status === "ok") answer.calendar.data[0]!.title = "Dentist (moved)";
       page.fire(CHANGED, { reason: "external", calendarKeys: [], at: "2026-09-30T14:00:00.000Z" });
       await flush();
-      assert.equal(page.counts().requests, 4);
+      assert.equal(weekReads, 2);
       const card = page.container.querySelector<HTMLElement>("[data-event-id='e-alex']");
       assert.equal(card?.querySelector(".ocfp-event-title")?.textContent, "Dentist (moved)");
       assert.ok(active !== null && active === card, "focus moves to the re-rendered card");
