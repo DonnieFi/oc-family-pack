@@ -224,3 +224,7 @@ Five lines, each Done or To do, then one next step.
 - **Calendars.** `openclaw family gog`, then put calendar ids in config; every personal or school calendar needs an owner who is a parent or kid.
 
 When all five are Done, no approval block is pending, and no id or LAN-mode warning remains, it prints "Everything is set up." A patch is not saved yet, so that run is not finished.
+
+### Can speaker recognition unlock a personal calendar?
+
+Only an authenticated Home Assistant user bound to the current Gateway conversation can receive member-specific voice reads. Set the unique HA user ID in People. A speaker label alone leaves the request at guest access, even immediately after a signed-in turn. Leave unmapped fields empty. The labels `unknown`, `unavailable` and `none` are reserved in both voice ID fields, regardless of case. Clear these placeholders before upgrading. Calendar writes retain their existing approval rules.

@@ -378,7 +378,7 @@ test("haUserId and speakerId validate shape and enforce uniqueness", () => {
   });
   assert.equal(parsed.members[0]?.haUserId, "ha-alex_01.a");
   assert.equal(parsed.members[0]?.speakerId, "Alex_Voice");
-  for (const bad of ["", "   ", "-leading-dash", "has space", "bad:colon", "a".repeat(65)]) {
+  for (const bad of ["", "   ", "-leading-dash", "has space", "bad:colon", "unknown", " Unavailable ", "NONE", "a".repeat(65)]) {
     assert.throws(() => parseConfig({ members: [{ name: "Alex", haUserId: bad }] }), /Home Assistant user id|non-empty string/, JSON.stringify(bad));
     assert.throws(() => parseConfig({ members: [{ name: "Alex", speakerId: bad }] }), /voice speaker id|non-empty string/, JSON.stringify(bad));
   }

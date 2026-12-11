@@ -668,7 +668,7 @@ function discordId(value: unknown, field: string): string {
 
 function voiceCallerId(value: unknown, field: string, label: string): string {
   const id = text(value, field);
-  if (!VOICE_CALLER_ID.test(id)) {
+  if (!VOICE_CALLER_ID.test(id) || ["unknown", "unavailable", "none"].includes(id.toLowerCase())) {
     throw new ConfigError(field, `must be ${label}`);
   }
   return id;

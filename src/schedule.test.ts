@@ -245,6 +245,10 @@ test("Home Assistant voice only grants member reads to a session-bound HA user",
   assert.equal(JSON.stringify(unknownDay).includes("Dinner"), true);
   assert.deepEqual(await buildSchedule(voiceConfig, { start: "2026-10-09", member: "me" }, unknownCaller, NOW, fakeGog), { error: ME_UNKNOWN });
 
+  // The same satellite can serve a different audience on its next turn.
+  for (const [sender, expected] of [["ha_session_user:ha-alex-1", alex], ["speaker:alex", guest], [undefined, guest]] as const) {
+    assert.deepEqual(scheduleCaller(members, tool({ sessionKey, requesterSenderId: sender })), expected);
+  }
   const rileyCaller = scheduleCaller(members, tool({ sessionKey, requesterSenderId: "ha_session_user:ha-riley-2" }));
   const rileyMe = await buildSchedule(voiceConfig, { start: "2026-10-09", member: "me" }, rileyCaller, NOW, fakeGog);
   assert.equal(JSON.stringify(rileyMe).includes("Swim practice"), true);
