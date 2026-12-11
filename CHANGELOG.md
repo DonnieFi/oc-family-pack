@@ -4,7 +4,7 @@
 
 - Keep session invitations in Multiplayer. Restrict Family chat to the household agent. Existing work roles, approval routes and DM settings stay in place.
 - On multi-agent hosts, set `agentId` before upgrading to keep chat and Discord delivery available.
-- Retain Save password and add confirmed Caddy installation through setup on Windows, macOS and apt-based Linux.
+- Retain the People password reset form and add confirmed Caddy installation through setup on Windows, macOS and apt-based Linux.
 - Include only the active Control UI bundle in release archives.
 - Accept OpenClaw 2026.11.3 and later. Keep the build SDK fixed for reproducibility.
 - Keep voice read-only and refuse contact lookups even when a voice session carries an owner flag.

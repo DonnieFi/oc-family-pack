@@ -102,7 +102,7 @@ Git installs use the committed `dist/`. Review the native UI capability before a
 
 [OpenClaw’s update guide](https://docs.openclaw.ai/cli/plugins/uninstall-and-update) requires a stopped Gateway for `openclaw plugins update oc-family-pack`. Schedule that operation. For an external plugin already updated on disk, supported hosts can use `openclaw plugins reload oc-family-pack --wait --json` outside an active plugin turn. Check `restartRequired` and the reported result before declaring success. Keep a single Gateway.
 
-For a new LAN proxy, run `openclaw family setup --install-caddy --confirm-install` on Windows, macOS or Debian/Ubuntu with package permissions. Linux packages may start the service. Verify HTTPS and per-person login using the [LAN guide](HOUSEHOLD-LAN.md). **Save password** remains available to authorized administrators with the reset provider enabled.
+For a new LAN proxy, run `openclaw family setup --install-caddy --confirm-install` on Windows, macOS or Debian/Ubuntu with package permissions. Linux packages may start the service. Verify HTTPS and per-person login using the [LAN guide](HOUSEHOLD-LAN.md). To save a password over HTTPS, authorized administrators use **People → Reset proxy password → Set new password** with the reset provider enabled.
 
 Calendar sign-in is `gog`, including on a headless Gateway. Run `openclaw family gog` and follow what it prints. A headless host takes two `gog auth add` commands: the first prints a URL, and the second exchanges the browser redirect (`openclaw family gog --auth-url '…'`). Repeat until it tells you to list calendars, then put those ids in the config below. The commands never pass `--readonly`. On a machine with a browser, `openclaw family gog --desktop` prints that sign-in instead of the two remote steps. If the Gateway service cannot see `gog` on `PATH`, set `gogPath` to the full path of the binary.
 
@@ -273,7 +273,7 @@ Family Pack is local only. `openclaw family access` says which mode the Gateway 
 
 In LAN mode there's no sign-out and no way to switch accounts. A browser stays signed in as whoever used it first, until you clear its saved data for this site. On a shared laptop, give each person their own browser profile. A trusted-proxy Gateway is treated as LAN even if `accessMode` is unset; setting `accessMode: "lan"` makes it explicit. A device token with no device identity is refused by the Gateway before the plugin runs. After the printed LAN roles are applied, a paired device token with no verified user is refused at connect. If the host still accepts that session, the plugin treats it as a guest and shows shared calendars only. In solo mode, leave it `"solo"` or unset. If you want a sign-in page, sign-out or passkeys, upgrade to Authelia.
 
-Calendar approvals go to a parent through OpenClaw's plugin approvals. The LAN role block now gives parents `operator.approvals`; in LAN mode, `openclaw family setup` also prints the `approvals.plugin` Discord targets for the roster parents. Apply both, enable writes for the proof window, prove a kid's shared-calendar change reaches a parent, then enable reminders and briefs.
+Family Pack uses OpenClaw’s plugin approvals. Parents need `operator.approvals`. For a new LAN, review the proposed parent Discord targets. If forwarding is already configured, setup preserves it and flags routes that need review. Confirm a kid’s shared-calendar request reaches a parent before enabling routine writes.
 
 ## Privacy
 

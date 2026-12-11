@@ -217,6 +217,7 @@ Five lines, each Done or To do, then one next step.
 - **Location.** `lat` and `lon`. Weather is Canada only.
 - **Members.** At least one parent. In LAN mode, at least one parent needs a configured sign-in. Proxy logins must be in `allowUsers` with matching Gateway scopes. Other members can stay roster-only.
 - **Calendars.** `openclaw family gog`, then put calendar ids in config; every personal or school calendar needs an owner who is a parent or kid.
+- **Agent.** When the Gateway has several agents, choose the household one explicitly with `openclaw family setup --agent HOUSEHOLD_AGENT_ID`. Review and apply the printed patch.
 
 When all required steps are Done, no approval block is pending, and no id or LAN-mode warning remains, it prints "Everything is set up." A patch is not saved yet, so that run is not finished.
 
