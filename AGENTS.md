@@ -1,7 +1,7 @@
 # AGENTS.md
 
 `oc-family-pack` is an OpenClaw feature plugin that brings family features
-(shared calendar, weather, briefs, reminders, chat with any agent) to an
+(shared calendar, weather, briefs, reminders, chat with the household agent) to an
 OpenClaw Gateway. The operator built it for his own household first and
 shares it; build for any household (gog for calendars, Discord channels chosen
 in setup), never for one install. The operator's older family bot at `/opt/family-bot` is the donor for
@@ -115,8 +115,7 @@ in `src/fixtures/`. `package-lock.json` is committed so a git install resolves
 the pinned `typebox`; the smoke stages its install with `npm ci`, which fails
 when the lockfile is missing or out of step with `package.json`.
 
-Plugin APIs are experimental, so the plugin pins a tested host range rather
-than claiming to work everywhere. After every `openclaw update` on a host,
+Plugin APIs are experimental, so the plugin defines a minimum host version and pins the build SDK. After every `openclaw update` on a host,
 run `npm run smoke` (bead `s5k.31.1`). It boots an isolated Gateway using the
 host you actually run — the CLI calls, the Gateway process, and the host's own
 JSON limits all resolve to it, not to the pinned devDependency that `npm run`
@@ -138,7 +137,7 @@ prove: the scheduler step is a host liveness probe, and the update step cannot
 exercise a git refresh because the smoke installs from a local copy. The store
 step opens the real database and checks its modes, that `0001-initial` survives
 a restart, a forced reinstall and update, and that a store which cannot open
-leaves the Gateway serving. No plugin code registers jobs until the briefs epic.
+leaves the Gateway serving. Briefs and reminders run on service timers. The scheduler probe alone does not prove delivery.
 
 Two builds of the same OpenClaw version can disagree on the Control UI bundle
 hash, because the difference is only in minifier identifier names. So `dist/`
@@ -149,9 +148,7 @@ rule above.
 
 The smoke installs from a clean copy of the tree, because a dev `node_modules`
 holding a real `openclaw` directory makes the host count its 64 bundled
-extensions as children of our install record and refuse the install. Bump
-`build.openclawVersion` and `install.minHostVersion` together when the host
-moves.
+extensions as children of our install record and refuse the install. Keep the build SDK reproducible. Raise the peer, install and API minimums together only when the minimum changes.
 
 ## Live proof
 
@@ -174,11 +171,13 @@ token; OpenClaw uses its own bot.
 
 ## Architecture rules
 
-- Feature plugin on OpenClaw 2026.11.3 or newer, before 2026.12, using only the public
-  `openclaw/plugin-sdk/*` imports (`feature-contract`, `feature-plugin`,
-  `control-ui`, and `tool-plugin` only for the config-schema bridge in
-  `src/index.ts` until s5k.31.2 lands). These APIs are experimental: pin and test against the host
-  version.
+- Feature plugin on OpenClaw 2026.11.3 or newer, using only the public
+  `openclaw/plugin-sdk/*` modules for contracts, registration, Control UI,
+  Gateway methods, config, agent identity and channel delivery. Keep the
+  build SDK reproducible and test the minimum and installed host.
+- Session invitations and work roles belong to OpenClaw. Require a household
+  agent on shared fleets. Never infer one from a work default or a filtered
+  list in the browser. Preserve existing approval targets and role policy.
 - One feature contract serves chat tools, the page, and commands. Calendar
   writes go through one `CalendarWrite` pipeline (permissions, write mode,
   idempotency key, write log); never add a second write path.

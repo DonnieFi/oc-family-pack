@@ -14,3 +14,50 @@ export const DIRECTORY_MIGRATED_NOTE = "Saved member and device ids to the Gatew
 export const DELIVERY_NOTE = "This version sends reminders and briefs through Discord. Email and phone are stored on the contact card and are not delivery routes.";
 /** A reservation is config. Nothing here talks to a router. */
 export const RESERVATION_NOTE = "A reserved address is stored on the device. Saving it does not change the router.";
+/** The edit the preview method applies. Devices are sent in full so a field change does not drop a MAC. */
+export function editFrom(member) {
+    return {
+        id: member.id,
+        displayName: member.displayName,
+        login: member.login ?? null,
+        aliases: member.aliases ?? [],
+        lobsterPreferences: member.lobsterPreferences ?? [],
+        role: member.role,
+        color: member.color ?? null,
+        reminders: member.reminders,
+        email: member.email ?? null,
+        phone: member.phone ?? null,
+        discordId: member.discordId ?? null,
+        haUserId: member.haUserId ?? null,
+        speakerId: member.speakerId ?? null,
+        devices: member.devices.map((device) => ({
+            ...(device.id !== "" ? { id: device.id } : {}),
+            label: device.label,
+            ...(device.hostname !== undefined && device.hostname !== "" ? { hostname: device.hostname } : {}),
+            primaryMac: device.primaryMac,
+            ...(device.aliasMacs.length > 0 ? { aliasMacs: device.aliasMacs } : {}),
+            source: device.source,
+            ...(device.sharedWith.length > 0 ? { sharedWith: device.sharedWith } : {}),
+            ...(device.reservation !== undefined ? { reservation: device.reservation } : {}),
+        })),
+    };
+}
+/** Include only changed values and their originals for conflict detection at save time. */
+export function changedFields(original, draft, link) {
+    const before = { ...editFrom(original), gatewayProfileId: original.gatewayProfileId ?? null };
+    const after = editFrom(draft);
+    if (link !== undefined)
+        after.gatewayProfileId = link;
+    const expected = {};
+    const edit = { id: draft.id, expected };
+    for (const [key, value] of Object.entries(after)) {
+        if (JSON.stringify(value) === JSON.stringify(before[key]))
+            continue;
+        edit[key] = value;
+        expected[key] = before[key];
+    }
+    return edit;
+}
+export function validProxyPassword(value) {
+    return Array.from(value).length >= 12 && new TextEncoder().encode(value).length <= 72 && value === value.trim() && !/[\u0000-\u001f\u007f]/u.test(value);
+}

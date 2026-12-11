@@ -1,7 +1,7 @@
 {
   "name": "oc-family-pack",
-  "version": "0.4.1",
-  "description": "A calm family week in the Control UI: shared calendars, today's highlights, weather, briefs, and chat with your agents.",
+  "version": "0.4.2",
+  "description": "A calm family week in the Control UI: shared calendars, today's highlights, weather, briefs, and chat with the household agent.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -26,7 +26,8 @@
     "check": "npm run typecheck && npm run typecheck:scripts && npm test && npm run validate && node --disable-warning=ExperimentalWarning scripts/isolated-openclaw.ts openclaw plugins build --check && npm run check:dist && npm run check:sqlite"
   },
   "files": [
-    "dist",
+    "dist/*.js",
+    "dist/control-ui/252154b458d0ad90b1ce5a8985232a2d7e69f4155cf38115e69455750a679115",
     "assets/icon.png",
     "openclaw.plugin.json",
     "README.md",
@@ -38,7 +39,7 @@
     "SECURITY.md"
   ],
   "peerDependencies": {
-    "openclaw": ">=2026.11.3 <2026.12"
+    "openclaw": ">=2026.11.3"
   },
   "peerDependenciesMeta": {
     "openclaw": {
@@ -53,6 +54,7 @@
     "@types/node": "24.19.0",
     "esbuild": "0.28.2",
     "openclaw": "2026.11.3",
+    "semver": "7.8.5",
     "typescript": "7.0.2"
   },
   "engines": {

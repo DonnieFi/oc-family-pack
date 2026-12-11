@@ -1,7 +1,8 @@
 import { parseConfig } from "./config.ts";
 import { accessModeFor, detectAccess } from "./access.ts";
 import { familyConfig } from "./setup.ts";
-import { parseCaddyResetOptions, probeCaddyReset, resetCaddyPassword, validProxyPassword } from "./caddy-password.ts";
+import { validProxyPassword } from "./directory-contract.ts";
+import { parseCaddyResetOptions, probeCaddyReset, resetCaddyPassword } from "./caddy-password.ts";
 import { describeCaddy, type CaddyProbe } from "./proxy-setup.ts";
 
 export type CaddyCliOptions = {

@@ -175,20 +175,3 @@ export function groupByDay(dates, today, events, timezone) {
         eventIds: spans.filter(({ span }) => span[0] <= date && date <= span[1]).map(({ event }) => event.id),
     }));
 }
-/** Page roster only. discordId and devices stay in config and are not copied here. */
-export function resolveMembers(members) {
-    return members.map((member, index) => ({
-        memberId: member.id,
-        displayName: member.displayName,
-        role: member.role,
-        color: member.color ?? MEMBER_PALETTE[index % MEMBER_PALETTE.length] ?? MEMBER_PALETTE[0],
-    }));
-}
-/** The agent's roster: the same fields plus the aliases the family uses. No contacts. */
-export function resolveRoster(members) {
-    const roster = resolveMembers(members);
-    return roster.map((entry, index) => ({
-        ...entry,
-        ...(members[index]?.aliases !== undefined ? { aliases: members[index].aliases } : {}),
-    }));
-}

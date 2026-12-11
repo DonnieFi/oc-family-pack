@@ -11,13 +11,16 @@ oc-family-pack runs inside your OpenClaw Gateway with the Gateway's permissions.
 | Discord, through the host's Discord bot | Briefs and reminders, when configured | The plugin has no bot token of its own. A delivery goes to a roster member or a configured channel by its key, never to a raw Discord id from a message. |
 | Google Calendar, through `gog` on the Gateway host | When calendars are configured | `gog` uses your existing Google sign-in. The plugin never sees the token. |
 
-The collection calendar check has one gap. Only literal addresses and localhost names are checked, so a public name that resolves to a private address is not caught. The link is set by the operator, so treat it like any other config value you trust.
+The configured collection origin may be on your LAN. Cross-origin redirects are checked against local addresses during resolution and again at connection time.
+
+Optional [Caddy resets](HOUSEHOLD-LAN.md#optional-reset-a-proxy-password-from-people) use the private admin endpoint directly or inside the configured Docker container. Only a signed-in roster parent with administrator access can reset a saved login from People. Protect the Caddyfile and recovery directory.
 
 ## What it trusts
 
 - **The operator's config.** `gogPath`, `garbageIcsUrl`, the roster, and the channel keys come from Gateway config. Whoever can edit that config can point `gogPath` at any binary, and the Gateway runs it. Protect the config file the same way you protect the Gateway.
 - **The Gateway's sign-in.** The Family page matches a host-attested OpenClaw Multiplayer profile (`gatewayProfileId`) or, in LAN mode, the trusted-proxy username (`profileId`). If both are present and disagree, the viewer falls back to guest. A member id sent by the browser is never treated as identity.
-- **Discord sender ids.** In chat, who's asking comes from the host's verified Discord sender. Chat that isn't Discord can't say who's asking, so its calendar changes wait for a parent.
+- **Discord sender ids.** In chat, who's asking comes from the host's verified Discord sender. Other ordinary chat changes wait for a parent.
+- **Voice.** Only a Gateway-bound Home Assistant user can receive member calendar reads. Speaker labels grant no access. Voice cannot request calendar changes, contacts or reminder preferences.
 
 ## Calendar changes and the approval stamp
 
@@ -25,7 +28,7 @@ Every calendar write from chat goes through one `before_tool_call` hook that run
 
 The four write tools, `set_reminder_mode`, and `family_contact` are optional tools. On a `full` tool profile, the agent can already see the calendar tools. What protects your calendar is the `writes` setting and the parent rule, not tool visibility. With no profile, or a narrower one, they appear only after the operator adds them with `tools.alsoAllow`.
 
-`family_contact` is the one tool that returns an email. It answers only when the host sets `senderIsOwner`. A direct-operator session is not enough: the host uses that flag for read visibility, not as a grant. A kid, a guest, and any other member are refused before the roster is read. It takes one member id and does not list the family. The refusal does not include an address. The week, briefs, widgets, and logs do not include an email. The People page shows contact details only to a sign-in with `operator.write`.
+`family_contact` is the one tool that returns an email. It answers only when the host sets `senderIsOwner`. A direct-operator session is not enough: the host uses that flag for read visibility, not as a grant. A kid, a guest, and any other member are refused before the roster is read. It resolves one person by ID, login, name or alias and may return their email, phone, Discord ID and device labels. The refusal does not include an address. The week, briefs, widgets, and logs do not include an email. The People page shows contact details only to a sign-in with `operator.write`.
 
 ## Who an event is for
 

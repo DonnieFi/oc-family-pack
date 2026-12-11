@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { freshStore } from "../scripts/test-store.ts";
+import { test } from "node:test";
 import type { DeliveryOutcome, DeliveryTarget, DiscordMessage } from "./discord-delivery.ts";
 import { parseConfig } from "./config.ts";
 import { reminderRequester, reminderTick, reminderTool, setReminderMode } from "./reminders.ts";
@@ -10,26 +8,6 @@ import type { ReadEvent } from "./schedule.ts";
 import type { FamilyStore } from "./store.ts";
 import type { Config } from "./types.ts";
 import { localTime } from "./week.ts";
-
-const DIST_STORE = new URL("../dist/store.js", import.meta.url);
-type OpenStore = (options: { stateDir: string }) => Promise<FamilyStore>;
-let openFamilyStore: OpenStore;
-const dirs: string[] = [];
-const stores: FamilyStore[] = [];
-before(async () => {
-  ({ openFamilyStore } = (await import(DIST_STORE.href)) as { openFamilyStore: OpenStore });
-});
-after(async () => {
-  for (const store of stores) await store.stop();
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-});
-async function freshStore(): Promise<FamilyStore> {
-  const dir = mkdtempSync(join(tmpdir(), "ocfp-reminders-"));
-  dirs.push(dir);
-  const store = await openFamilyStore({ stateDir: dir });
-  stores.push(store);
-  return store;
-}
 
 const TZ = "America/Halifax";
 const at = (date: string, hours: number) => localTime(date, hours, TZ);
@@ -251,4 +229,33 @@ test("Home Assistant voice callers cannot change reminder delivery even with sen
     assert.equal(selfOut.details.status, "refused");
   }
   assert.deepEqual(await store.reminderModes(), {});
+});
+
+test("an all-off roster skips reads until a stored preference opts in", async () => {
+  const store = await freshStore();
+  const { deps, calls } = rig(store);
+  deps.config = { ...CONFIG, members: CONFIG.members.map(member => ({ ...member, reminders: "off" })) };
+  const read = deps.readCalendars;
+  let reads = 0;
+  deps.readCalendars = () => { reads++; return read(); };
+  const now = at("2026-10-14", 9.75);
+  await reminderTick(deps, now);
+  assert.equal(reads, 0);
+  await store.appendReminderMode("alex", "dm");
+  await reminderTick(deps, now);
+  assert.equal(reads, 1);
+  assert.deepEqual(calls.map(call => call.target), [{ member: "alex" }]);
+});
+
+test("turning off reminders during calendar I/O cancels pending delivery", async () => {
+  const store = await freshStore();
+  const { deps, calls } = rig(store);
+  const read = deps.readCalendars;
+  deps.readCalendars = async () => {
+    await store.appendReminderMode("alex", "off");
+    await store.appendReminderMode("riley", "off");
+    return read();
+  };
+  await reminderTick(deps, at("2026-10-14", 9.75));
+  assert.deepEqual(calls, []);
 });

@@ -399,3 +399,30 @@ test("Caddy access refuses a reset without an exact saved login and confirmation
     assert.match(lines.pop()!, /require non-demo Household LAN/);
   } finally { process.exitCode = previous; }
 });
+
+test("setup installs Caddy without probing calendars and refuses mixed actions", async () => {
+  const { program, actions } = fakeProgram();
+  const calls: string[] = [];
+  const previous = process.exitCode;
+  registerFamilyCli(program, {
+    run: async () => assert.fail("unexpected gog call"),
+    proxyPlatform: "linux",
+    proxyRun: async (file, args) => {
+      calls.push([file, ...args].join(" "));
+      if (calls.length === 1) throw Object.assign(new Error(), { code: "ENOENT" });
+      return { stdout: "v2.10.1" };
+    },
+    write: () => {},
+  });
+  try {
+    const flags = { installCaddy: true, confirmInstall: true };
+    await actions.get("setup")!({ ...flags, dryRun: true });
+    assert.equal(process.exitCode, 1);
+    assert.deepEqual(calls, []);
+    await actions.get("setup")!(flags);
+    assert.equal(process.exitCode, 0);
+    assert.deepEqual(calls, ["caddy version", "apt-get install -y --no-remove caddy", "caddy version"]);
+  } finally {
+    process.exitCode = previous;
+  }
+});

@@ -184,7 +184,7 @@ const handlers: Record<string, (input: unknown) => unknown> = {
   },
   "reminderMode.latest": () => {
     const rows = db.prepare("SELECT profile_id AS profileId, mode FROM oc_family_pack_reminder_mode WHERE id IN (SELECT MAX(id) FROM oc_family_pack_reminder_mode GROUP BY profile_id)").all() as { profileId: string; mode: string }[];
-    const modes: Record<string, string> = {};
+    const modes: Record<string, string> = Object.create(null);
     for (const row of rows) modes[row.profileId] = row.mode;
     return modes;
   },

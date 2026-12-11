@@ -109,6 +109,9 @@ test("Household Guest previews a separate invite-only role without replacing hos
   const options = { agentIds: ["main", "household"], householdAgentId: "household" };
   const roles = { default: "reader", definitions: { reader: { agents: "*" } } };
   const gateway = { ...lanReady, roles };
+  assert.equal(runAccess(gateway, "lan", { parent: ["alex"] }, options).ok, false);
+  assert.equal(runAccess(gateway, "guest-preset", {}, { agentIds: ["work"] }).ok, false);
+  assert.equal(runAccess({ roles: { ...roles, definitions: { ...roles.definitions, "household-parent": {} } } }, "guest-preset", {}, options).ok, false);
   const preview = runAccess(gateway, "guest-preset", {}, options);
   assert.equal(preview.ok, true);
   const patch = JSON.parse(preview.text.slice(preview.text.indexOf("\n\n") + 2));
@@ -118,7 +121,7 @@ test("Household Guest previews a separate invite-only role without replacing hos
         definitions: {
           "household-parent": {
             sessions: { others: "invited" },
-            agents: "*",
+            agents: ["household"],
             scopes: ["operator.read", "operator.write", "operator.sessions.write", "operator.approvals"],
           },
           "household-guest": {
@@ -131,43 +134,6 @@ test("Household Guest previews a separate invite-only role without replacing hos
         },
       },
     },
-    agents: {
-      entries: {
-        household: {
-          sandbox: { mode: "all" },
-          tools: {
-            profile: "minimal",
-            alsoAllow: [
-              "family_schedule",
-              "family_today",
-              "family_members",
-              "garbage_schedule",
-              "calendar_create",
-              "calendar_update",
-              "calendar_move",
-              "calendar_delete",
-            ],
-            deny: ["group:runtime", "group:fs", "group:nodes", "group:automation"],
-            sandbox: {
-              tools: {
-                allow: [
-                  "family_schedule",
-                  "family_today",
-                  "family_members",
-                  "garbage_schedule",
-                  "calendar_create",
-                  "calendar_update",
-                  "calendar_move",
-                  "calendar_delete",
-                ],
-                deny: ["group:runtime", "group:fs", "group:nodes", "group:automation"],
-              },
-            },
-          },
-        },
-      },
-    },
-    session: { dmScope: "per-account-channel-peer" },
   });
   assert.match(preview.text, /operator\.sessions\.read.*operator\.sessions\.write/);
   const existing = { ...gateway, roles: { ...roles, definitions: { ...roles.definitions, "household-guest": {} } } };
@@ -259,7 +225,7 @@ test("the LAN blocks are config openclaw accepts", () => {
     roles: {
       default: "guest",
       definitions: {
-        parent: { sessions: { others: "write" }, agents: "*", scopes: ["operator.read", "operator.write", "operator.sessions.write", "operator.approvals"] },
+        parent: { sessions: { others: "none" }, agents: ["main"], scopes: ["operator.read", "operator.write", "operator.sessions.write", "operator.approvals"] },
         kid: { sessions: { others: "none" }, agents: ["main"], sandbox: "required", scopes: ["operator.read", "operator.sessions.write"] },
         guest: { sessions: { others: "none" }, agents: ["main"], scopes: ["operator.read"] },
       },
@@ -396,7 +362,7 @@ test("a trusted-proxy Gateway is LAN even before the plugin setting is added", (
   assert.equal(accessModeFor({ auth: { mode: "token" } }, undefined), undefined);
 });
 
-test("access role prints identityScopes, users.setRole with the real profile id, and the roster patch together", () => {
+test("access role only prints a roster patch", () => {
   const gateway = {
     auth: {
       identityScopes: {
@@ -415,17 +381,14 @@ test("access role prints identityScopes, users.setRole with the real profile id,
   ];
   const result = runAccess(gateway, "role", { names: ["riley=kid"] }, { members, profiles });
   assert.equal(result.ok, true);
-  assert.match(result.text, /"riley": \[\n\s+"operator\.read",\n\s+"operator\.sessions\.write"\n\s+\]/);
-  assert.match(result.text, /"alex": \[\n\s+"operator\.read",\n\s+"operator\.write"/);
-  assert.match(result.text, /openclaw gateway call users\.setRole --params '\{"profileId":"prof-riley-2","role":"kid"\}'/);
-  assert.equal(result.text.includes("PROFILE_riley"), false);
+  assert.doesNotMatch(result.text, /identityScopes|users\.setRole|"gateway"|prof-riley/);
   assert.match(result.text, /"id": "riley"/);
   assert.match(result.text, /"role": "kid"/);
   assert.match(result.text, /"email": "riley@example\.com"/);
 
   const fallback = runAccess(gateway, "role", { names: ["riley=kid"] }, { members });
   assert.equal(fallback.ok, true);
-  assert.match(fallback.text, /PROFILE_riley/);
+  assert.equal(fallback.text, result.text);
 });
 
 test("access check compares roster, identityScopes, and Gateway users.list roles", () => {
@@ -454,9 +417,7 @@ test("access check compares roster, identityScopes, and Gateway users.list roles
     },
   );
   assert.equal(drifted.ok, false);
-  assert.match(drifted.text, /Alex \(alex\): roster=parent, identityScopes=parent, Gateway role=parent \(ok\)/);
-  assert.match(drifted.text, /Riley \(riley\): roster=kid, identityScopes=kid, Gateway role=parent \(mismatch\)/);
-  assert.match(drifted.text, /Run: openclaw family access role riley=kid/);
+  assert.match(drifted.text, /Preserve work roles/);
 
   const aligned = runAccess(
     {
@@ -464,7 +425,8 @@ test("access check compares roster, identityScopes, and Gateway users.list roles
       roles: {
         default: "guest",
         definitions: {
-          kid: { agents: ["main"], sandbox: "required" },
+          parent: { agents: ["main"], scopes: ["operator.write", "operator.approvals", "operator.sessions.write"], sessions: { others: "invited" } },
+          kid: { agents: ["main"], scopes: ["operator.sessions.write"], sandbox: "required", sessions: { others: "none" } },
           guest: { agents: ["main"] },
         },
       },
@@ -494,7 +456,7 @@ test("access check compares roster, identityScopes, and Gateway users.list roles
     },
   );
   assert.equal(wide.ok, false);
-  assert.match(wide.text, /kid must use agents main and kid sandbox required/);
+  assert.match(wide.text, /Gateway role=parent \(review\)/);
 
   const unread = runAccess(gateway, "check", {}, { members });
   assert.equal(unread.ok, false);
@@ -529,8 +491,22 @@ test("access lan restricts kid and guest to the household agent, requires sandbo
   const blocks = [...chosen.text.matchAll(/^\{\n[\s\S]*?^\}$/gm)].map((match) => JSON.parse(match[0]) as { gateway: Record<string, unknown> });
   const roles = (blocks[1]?.gateway.roles as { definitions: Record<string, unknown> } | undefined)?.definitions;
   assert.deepEqual(roles, {
-    parent: { sessions: { others: "write" }, agents: "*", scopes: ["operator.read", "operator.write", "operator.sessions.write", "operator.approvals"] },
+    parent: { sessions: { others: "none" }, agents: ["household"], scopes: ["operator.read", "operator.write", "operator.sessions.write", "operator.approvals"] },
     kid: { sessions: { others: "none" }, agents: ["household"], sandbox: "required", scopes: ["operator.read", "operator.sessions.write"] },
     guest: { sessions: { others: "none" }, agents: ["household"], scopes: ["operator.read"] },
   });
+});
+
+test("access check evaluates native permissions independently of family role names", () => {
+  const check = (role: string, scopes: string[], others = "invited", agents = ["home"]) =>
+    runAccess({ roles: { definitions: { custom: { scopes, agents, sandbox: "required", sessions: { others } } } } },
+      "check", {}, { members: [{ displayName: "Alex", gatewayProfileId: "profile", role }],
+        profiles: [{ id: "profile", role: "custom" }], householdAgentId: "home", agentIds: ["work", "home"] });
+  const parent = ["operator.write", "operator.approvals", "operator.sessions.write"];
+  assert.equal(check("parent", parent).ok, true);
+  assert.equal(check("parent", parent, "write").ok, false);
+  assert.equal(check("parent", parent, "invited", ["work"]).ok, false);
+  assert.equal(check("parent", ["operator.sessions.write"]).ok, false);
+  assert.equal(check("kid", ["operator.admin"]).ok, false);
+  assert.equal(check("guest", ["operator.sessions.read"]).ok, true);
 });

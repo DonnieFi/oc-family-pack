@@ -219,10 +219,15 @@ function watchRequest<T>(
  * request that does not answer `{ seeded }` does nothing. A kid, who cannot
  * write, is not asked and does not consume the seed.
  */
-export async function settleTodayHome(host: ControlUiHost, onPrompt: (show: boolean) => void): Promise<void> {
+export async function settleTodayHome(host: ControlUiHost, agentId: string, onPrompt: (show: boolean) => void): Promise<void> {
   try {
     if (host.signal?.aborted) return;
     if (!host.connection?.canRead || !host.connection.canWrite || typeof host.request !== "function") {
+      onPrompt(false);
+      return;
+    }
+    // A multi-agent default may be a work board. Leave placement to the user.
+    if (host.agents?.rows?.length !== 1 || host.agents.rows[0]?.id !== agentId || (host.agents.defaultId && agentId !== host.agents.defaultId)) {
       onPrompt(false);
       return;
     }
@@ -231,7 +236,7 @@ export async function settleTodayHome(host: ControlUiHost, onPrompt: (show: bool
       onPrompt(false);
       return;
     }
-    const sessionKey = homeSessionKey(host.agents?.defaultId);
+    const sessionKey = homeSessionKey(agentId);
     const widgets = widgetsOf(await host.request("board.get", { sessionKey }));
     if (host.signal?.aborted || widgets === undefined) {
       onPrompt(false);
@@ -302,11 +307,8 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
   };
   let agentHandles: ControlUiComponentHandle<{ agentId: string; label: string }>[] = [];
   let agentSignature = "";
-  let viewerRole: "parent" | "kid" | "guest" | undefined;
   let householdAgentId: string | undefined;
   let weekLoaded = false;
-  const allowedHouseholdAgent = () => householdAgentId ?? host.agents?.defaultId ?? "main";
-  const restrictAgents = () => viewerRole === "kid" || viewerRole === "guest" || (viewerRole === undefined && !host.connection.canWrite);
   const sameAgent = (agentId: string, allowedId: string) => agentId.trim().toLowerCase() === allowedId.trim().toLowerCase();
   let disposed = false;
   const pageAbort = new AbortController();
@@ -385,7 +387,8 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
 
   async function pinToday() {
     try {
-      await host.request("board.widget.put", todayPutParams(homeSessionKey(host.agents?.defaultId)));
+      if (!householdAgentId) return;
+      await host.request("board.widget.put", todayPutParams(homeSessionKey(householdAgentId)));
       if (!alive()) return;
       showTodayPin = false;
       syncTodayPin();
@@ -461,8 +464,15 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
 
   function renderWeek(week: WeekPayload) {
     weekLoaded = true;
-    viewerRole = week.viewer?.role;
-    householdAgentId = week.householdAgentId;
+    if (householdAgentId !== week.householdAgentId) {
+      householdAgentId = week.householdAgentId;
+      showTodayPin = false;
+      if (householdAgentId) void settleTodayHome(host, householdAgentId, show => {
+        if (!alive() || householdAgentId !== week.householdAgentId) return;
+        showTodayPin = show;
+        syncTodayPin();
+      });
+    }
     renderAgents();
     if (syncAnchor(week.today)) {
       closeDialog();
@@ -1080,21 +1090,20 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
 
   function renderAgents() {
     if (!alive()) return;
-    if (restrictAgents() && !weekLoaded) return;
-    const restricted = restrictAgents();
-    const allowedId = allowedHouseholdAgent();
+    if (!weekLoaded) return;
+    const allowedId = householdAgentId;
     const agents = host.agents.rows.filter(
-      (agent: ControlUiAgent) => agent.kind !== "system" && (!restricted || sameAgent(agent.id, allowedId)),
+      (agent: ControlUiAgent) => agent.kind !== "system" && allowedId && sameAgent(agent.id, allowedId),
     );
     const name = (agent: ControlUiAgent) => agent.identity?.name?.trim() || agent.name?.trim() || agent.id;
-    const signature = `${restricted ? allowedId : "*"}\u0002${agents.map((agent) => `${agent.id}\u0000${name(agent)}\u0000${agent.identity?.emoji ?? ""}`).join("\u0001")}`;
+    const signature = `${allowedId ?? ""}\u0002${agents.map((agent) => `${agent.id}\u0000${name(agent)}\u0000${agent.identity?.emoji ?? ""}`).join("\u0001")}`;
     if (signature === agentSignature && chatStrip.hasChildNodes()) return;
     agentSignature = signature;
     for (const handle of agentHandles) handle.dispose();
     agentHandles = [];
     const label = h("span", { class: "ocfp-chat-label" }, "Chat with");
     if (agents.length === 0) {
-      chatStrip.replaceChildren(label, h("p", { class: "ocfp-chat-hint" }, "No agents are available to this login. Create an agent to chat from here."));
+      chatStrip.replaceChildren(label, h("p", { class: "ocfp-chat-hint" }, "No household agent is available to this login. Check Family Pack’s agentId and OpenClaw access."));
       return;
     }
     chatStrip.replaceChildren(
@@ -1141,14 +1150,17 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
         if (timer === undefined || !alive()) return;
         if (loading || (!result && !error)) return;
         if (error) fail(new Error(error));
-        else succeed(result?.sessions.find((row) => row.isMain)?.key);
+        else succeed(result?.sessions.find((row) => row.isMain && row.agentId === agentId)?.key);
       });
       if (timer === undefined) subscription.dispose();
     });
   }
 
   async function openAgentChat(agentId: string, button: HTMLButtonElement) {
-    if (!alive() || (restrictAgents() && !sameAgent(agentId, allowedHouseholdAgent()))) return;
+    const available = () => alive() && chatStrip.contains(button) &&
+      host.agents.rows.some((row) => row.id === agentId && row.kind !== "system") &&
+      !!householdAgentId && sameAgent(agentId, householdAgentId);
+    if (!available()) return;
     button.disabled = true;
     button.setAttribute("aria-busy", "true");
     chatStrip.querySelector(".ocfp-chat-error")?.remove();
@@ -1157,9 +1169,9 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
     chatStrip.append(status);
     try {
       const found = await findMainSession(agentId);
-      if (!alive()) return;
+      if (!available()) return;
       const sessionKey = found ?? (await host.sessions.create({ agentId }));
-      if (!alive()) return;
+      if (!available()) return;
       if (!sessionKey) throw new Error("The Gateway did not create a session.");
       host.sessions.open({ sessionKey, agentId });
     } catch (error) {
@@ -1201,12 +1213,6 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
   renderAgents();
   watchWeek();
   loadDelivery();
-  void settleTodayHome(host, (show) => {
-    if (!alive()) return;
-    showTodayPin = show;
-    syncTodayPin();
-  });
-
   return {
     update(next: ControlUiViewContext) {
       if (!alive()) return;
@@ -1330,6 +1336,5 @@ export default defineControlUiPlugin({
     host.ui.registerNavigation({ id: PEOPLE_PAGE_ID, label: "People", page: { id: PEOPLE_PAGE_ID }, icon: "users" });
     host.ui.registerPage({ id: PEOPLE_PAGE_ID, label: "People", mount: mountPeoplePage });
     host.ui.registerWidget({ id: TODAY_WIDGET_ID, label: "Today", mount: mountTodayWidget as unknown as ControlUiWidget["mount"] });
-    void settleTodayHome(host, () => {});
   },
 });

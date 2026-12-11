@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import { LINK_MAX, MAX_CALENDARS, MAX_MEMBERS } from "./contract.ts";
+import { publicMemberId } from "./person.ts";
 import { ruleShadows } from "./audience.ts";
 import { parseCaddyResetOptions } from "./caddy-password.ts";
 import type { AudienceRule, CalendarConfig, CalendarKind, Config, DeviceReservation, Location, MemberConfig, MemberDevice, MemberRole, ParticipantOverride, ReminderMode, WriteMode } from "./types.ts";
@@ -807,8 +808,12 @@ function checkAliases(members: readonly MemberConfig[]): void {
 /** An id and someone else's login must not be the same string, or a reference would name two people. */
 function checkIdentityNames(members: readonly MemberConfig[]): void {
   for (const member of members) {
+    const reference = publicMemberId(member.id);
     for (const other of members) {
       if (other.id === member.id) continue;
+      if (reference !== member.id && (other.id === reference || other.profileId === reference)) {
+        throw new MemberError("A member ID or login conflicts with another person's public roster ID. Use a different ID or login.");
+      }
       if (other.profileId === member.id) {
         throw new MemberError(`${member.id} is ${member.displayName}'s id and ${other.displayName}'s login. Use different values so a reference names one person.`);
       }

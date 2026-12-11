@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { MEMBER_PALETTE } from "./week.js";
 /**
  * The strings that address one person. The id, login, display name, first name,
  * optional aliases and the Discord id are addressing keys only: none of these
@@ -30,7 +32,7 @@ export function resolveMemberReference(members, token) {
         return { error: "That person is not in the family." };
     // A member id or login is authoritative even when another person's first
     // name is the same string. Names and aliases only decide when no key does.
-    const exact = members.filter((member) => member.id === key || member.profileId === key);
+    const exact = members.filter((member) => member.id === key || member.profileId === key || publicMemberId(member.id) === key);
     if (exact.length === 1)
         return { member: exact[0] };
     if (exact.length > 1)
@@ -41,4 +43,28 @@ export function resolveMemberReference(members, token) {
     if (hits.length > 1)
         return { error: `"${token.trim()}" matches more than one person. Use their member id.` };
     return { error: "That person is not in the family." };
+}
+/** Keep existing ownership and history keys private when a legacy ID is an email.
+ * Reserve the generated namespace so a literal ID cannot shadow a public one. */
+export function publicMemberId(id) {
+    return id.includes("@") || /^member-[a-f0-9]{32}$/.test(id)
+        ? "member-" + createHash("sha256").update(id).digest("hex").slice(0, 32)
+        : id;
+}
+/** Page roster only. discordId and devices stay in config and are not copied here. */
+export function resolveMembers(members) {
+    return members.map((member, index) => ({
+        memberId: publicMemberId(member.id),
+        displayName: member.displayName,
+        role: member.role,
+        color: member.color ?? MEMBER_PALETTE[index % MEMBER_PALETTE.length] ?? MEMBER_PALETTE[0],
+    }));
+}
+/** The agent's roster: the same fields plus the aliases the family uses. No contacts. */
+export function resolveRoster(members) {
+    const roster = resolveMembers(members);
+    return roster.map((entry, index) => ({
+        ...entry,
+        ...(members[index]?.aliases !== undefined ? { aliases: members[index].aliases } : {}),
+    }));
 }

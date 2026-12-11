@@ -25,11 +25,12 @@ separately.
 - **aliases** (optional). The names the family actually uses in chat, such as `Mom`, `Dad`, or `Aunt Jo`. They are for addressing only. They never grant a page or Discord identity. An alias cannot collide with another person's id, login, or alias.
 - **role** (optional). `parent`, `kid`, or `guest`. Omitted means `guest`. At least one parent is required before the Members step is done.
 - **color** (optional). A CSS color, such as `#3b82f6`. The page uses it. The setup command does not set it.
+- **haUserId** (optional). Link one signed-in Home Assistant account for read-only voice access. A **speakerId** label never identifies a caller for permissions.
 - **discordId** (optional). 17 to 20 digits. It stays in config. The week payload never includes it.
 - **reminders** (optional). `dm`, `channel`, or `off`. Omitted means `off`, even when the person has a `discordId`; reminders are opt-in. Change it later in chat with `set_reminder_mode` or on the People page. The setup command does not set it.
 - **devices** (optional). `id`, `label`, `hostname`, `primaryMac`, `aliasMacs`, `source`, `sharedWith`, and `reservation`. A MAC is a device signal. It is normalized when config is parsed, and it stays off the week payload. An omitted device `id` keeps the label slug when unique. Repeated labels are disambiguated with the owner id and, when needed, a numeric suffix. Explicit ids never change. Run `--materialize-ids` and apply its patch before changing labels, MACs, logins, or roster membership; derived ids are only a legacy fallback. `sharedWith` lists other member ids on that one record. A second record with the same MAC is refused. `reservation` is an IPv4 address the operator wrote down (`address`, `source`, and an optional `network`). An observed address is not stored, and a reservation does not change the router. The setup command does not set devices.
 
-- **email** (optional). Trimmed and stored in lower case. It is only stored on the person's card. Nothing in this plugin sends email, and no output shows it. Two people may share one.
+- **email** (optional). Trimmed and stored in lower case. It is only stored on the person's card. Nothing in this plugin sends email, and only the operator contact tool and authorized People or config views display it. Two people may share one.
 
 Someone with no Discord account still loads, and setup says: Riley has no Discord account, so this version can't send them reminders or briefs. Email and phone stay on the contact card and are not notification routes. A kid's card doesn't need a parent's Discord. Sign-in is `profileId` or `login`. `phone` is optional and is only stored.
 
@@ -117,7 +118,9 @@ Setup checks the shape and does not repeat a bad address. The checklist and the 
 
 5. **Calendars.** Next is `openclaw family gog`. The steps are below.
 
-6. **Alerts.** Optional. Done when `summaryChannel` is a key in `channels` and that value is a Discord channel id. If `channels` already has one key, setup points `summaryChannel` at it. If the family config has no channel yet and the Gateway Discord config has one enabled channel, setup prints that channel id in the command. A channel OpenClaw only listens in is not a replacement for a summary channel that is already set. The plugin does not ask for a bot token. This version posts through Discord. skip leaves briefs and reminders off.
+On multi-agent hosts the Agent step requires `openclaw family setup --agent HOUSEHOLD_AGENT_ID`. A default agent or Discord route alone cannot select the household agent.
+
+6. **Alerts.** Optional. Set `summaryChannel` to a key from the family `channels` map. Choose a dedicated Discord channel. Setup never selects a destination from the Gateway’s work channels.
 
 7. **Morning brief.** Optional. Done when `morningTime` is `HH:MM`, for example `07:00`. A weekday morning direct message to parents who set `reminders` to `dm` or `channel`; it stays quiet while every parent is `off`. Leave it unset to keep it off.
 
@@ -163,13 +166,19 @@ When `gog` can list calendars, put them in config. Each one has an `id`, a `labe
 
 ## Sign-in
 
-You sign in as your `profileId`. Gateway roles and plugin roster roles are separate settings: `openclaw family access lan` sets `identityScopes`, and `users.setRole` sets the host role. The plugin checks `members[].role` for Discord calendar writes, page writes, People, and approvals. Setup reports when `identityScopes` and `members[].role` disagree, and `openclaw family access check` also checks `users.list`. Run `openclaw family access role NAME=ROLE` when someone changes role to print all three updates together.
+`openclaw family access role alex=parent` previews a Family roster change only. The roster governs family data and calendar permissions. Page writes also need host permission. `openclaw family access check` reviews linked profiles, agent restrictions, scopes and session policy. Role names can differ. Check actual invitations in OpenClaw.
 
 `openclaw family access` reports solo or LAN and changes nothing. In solo mode, everyone who opens the Control UI is the shared owner, and family members use Discord. In LAN mode, each person who signs in through the proxy needs an entry in `allowUsers`. A trusted-proxy Gateway is treated as LAN even before `accessMode` is set; setting `accessMode: "lan"` makes it explicit. A device token with no device identity is refused by the Gateway before the plugin runs. After the printed LAN roles are applied, a paired device token with no verified user is refused at connect. If the host still accepts that session, the plugin treats it as a guest and shows shared calendars only. In solo mode it is the shared owner. The cutover is [HOUSEHOLD-LAN.md](HOUSEHOLD-LAN.md).
 
-Calendar approvals use OpenClaw plugin approvals. The parent LAN role includes `operator.approvals`. In LAN mode, `openclaw family setup` prints an `approvals.plugin` block with the roster parents' Discord targets. On a shared Gateway, choose the family's `discordAccount` and household agent before applying the block. Review the Gateway's existing forwarding and native approver lists, then prove a kid's shared-calendar write reaches a parent and the kid cannot approve it. See [Calendar approvals](HOUSEHOLD-LAN.md#10-calendar-approvals).
+For optional LAN setup see [Household LAN](HOUSEHOLD-LAN.md). Run `openclaw family setup --install-caddy --confirm-install` as a separate step if Caddy is missing. The equivalent `openclaw family access lan --install-caddy --confirm-install` still works. On Windows this uses the user-scoped winget package. On macOS it uses Homebrew. Debian and Ubuntu use `apt-get` with configured repositories and existing package permissions. The package may start the system service. Review port use and package terms first. If permissions are missing, have an administrator install the package. Never run the Gateway as root for setup.
+
+The installer verifies Caddy 2 and stops on an unrecognized executable. It leaves Gateway authentication, Caddy configuration, certificates and firewall rules to the operator. Run `openclaw family access caddy` to inspect reset readiness. See [Caddy installation](https://caddyserver.com/docs/install) for other platforms.
+
+If you enable calendar approvals, review both plugin routes and native approver lists. Confirm that a kid’s shared-calendar write reaches a roster parent with `operator.approvals` and the kid cannot approve it.
 
 ## After setup
+
+People saves only the fields you change. If someone edited the same field, reload the card and review it before saving again. The reminder selector sets a default. Check the active chat override beside it before assuming delivery is off.
 
 The git install line is in the Install section of [README.md](README.md).
 

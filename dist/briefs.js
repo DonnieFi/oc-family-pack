@@ -1,3 +1,4 @@
+import { deliveryRow, pollDelivery } from "./delivery.js";
 import { dailyEmbed, longDay, weeklyEmbed } from "./brief.js";
 import { DEMO_CALENDARS, DEMO_MEMBERS } from "./demo.js";
 import {} from "./discord-delivery.js";
@@ -11,7 +12,6 @@ const DAILY_HOUR = 7;
 const WEEKLY_HOUR = 20;
 /** A brief not sent by noon is stale: the daily on its own date, the weekly on the Monday it covers. */
 const WINDOW_END_HOUR = 12;
-const TICK_MS = 60_000;
 const weekday = (date) => new Date(`${date}T12:00:00Z`).getUTCDay();
 /** Briefs whose send window holds `now`. A restart inside a window sends once; after it, never. */
 export function dueBriefs(now, timezone) {
@@ -105,20 +105,6 @@ async function buildBrief(deps, brief, now) {
         }),
     };
 }
-function rowOf(key, kind, target, outcome) {
-    const base = { deliveryKey: key, kind, target, targetKind: kind === "alert" ? "member" : "channel" };
-    switch (outcome.status) {
-        case "sent":
-            return { ...base, status: "sent", receiptJson: JSON.stringify(outcome.receipt) };
-        case "partial":
-            return { ...base, status: "partial", errorKind: outcome.errorKind, errorDetail: outcome.detail, receiptJson: JSON.stringify(outcome.receipt) };
-        case "claimed":
-            // The host already holds this key: sent before, in flight, or lost in a crash mid-send.
-            return { ...base, status: "unknown", errorKind: "other", errorDetail: "host already holds this delivery key (claimed)" };
-        default:
-            return { ...base, status: outcome.status, errorKind: outcome.errorKind, errorDetail: outcome.detail };
-    }
-}
 const LABEL = { daily: "daily brief", weekly: "weekly brief", reminder: "reminder", household: "household brief", alert: "alert" };
 /** DRAFT alert lines, one per status of the streak's first row; ux owns the wording (s5k.35.1). */
 export function alertText(brief, status) {
@@ -144,13 +130,16 @@ export async function alertDeliveryFailure(deps, store, kind, target, textFor) {
     const streak = await store.deliveryStreakStart(kind, target);
     if (!streak || streak.status === "sent")
         return;
-    const parents = (deps.config.demo ? DEMO_MEMBERS : deps.config.members).filter((member) => member.role === "parent" && member.discordId !== undefined);
+    const roster = deps.config.demo ? DEMO_MEMBERS : deps.config.members;
+    const parents = roster.filter((member) => member.role === "parent" && member.discordId !== undefined);
     for (const parent of parents) {
         const key = `alert:${kind}:${target}:${streak.id}:${parent.id}`;
         if (await store.deliveryDone(key))
             continue;
+        if (!deps.config.demo && roster !== deps.config.members)
+            return;
         const outcome = await deps.deliver({ member: parent.id }, [{ text: textFor(streak.status) }], key);
-        await store.appendDeliveryLog(rowOf(key, "alert", parent.id, outcome));
+        await store.appendDeliveryLog(deliveryRow(key, "alert", parent.id, outcome));
     }
 }
 async function alertParents(deps, store, brief, target) {
@@ -172,7 +161,7 @@ export async function briefTick(deps, now) {
             continue;
         }
         const outcome = await deps.deliver({ channel }, [message], brief.key);
-        const row = rowOf(brief.key, brief.kind, channel, outcome);
+        const row = deliveryRow(brief.key, brief.kind, channel, outcome);
         await store.appendDeliveryLog(row);
         if (row.status !== "sent") {
             deps.log(`oc-family-pack: ${LABEL[brief.kind]} ${brief.key} logged ${row.status} (${row.errorKind})`);
@@ -182,34 +171,5 @@ export async function briefTick(deps, now) {
 }
 /** Polls every minute from now; ticks never overlap. Returns the stop function. */
 export function startBriefs(deps, now = Date.now) {
-    if (deps.config.demo)
-        return () => { };
-    let running = false;
-    const tick = async () => {
-        if (running)
-            return;
-        running = true;
-        try {
-            await briefTick(deps, now());
-        }
-        catch (error) {
-            deps.log(`oc-family-pack: brief tick failed: ${error instanceof Error ? error.name : "error"}`);
-        }
-        finally {
-            running = false;
-        }
-    };
-    void tick();
-    const timer = setInterval(() => void tick(), TICK_MS);
-    timer.unref?.();
-    return () => clearInterval(timer);
-}
-/** The directory `deliver` reads ids from: roster members and configured channels. */
-export function briefDirectory(config) {
-    return {
-        members: config.members,
-        channels: config.channels ?? {},
-        ...(config.discordAccount !== undefined ? { account: config.discordAccount } : {}),
-        ...(config.agentId !== undefined ? { agentId: config.agentId } : {}),
-    };
+    return pollDelivery("brief", deps, briefTick, now);
 }

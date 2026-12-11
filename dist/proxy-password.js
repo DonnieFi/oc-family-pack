@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
-import { validProxyPassword } from "./caddy-password.js";
+import { validProxyPassword } from "./directory-contract.js";
 import { memberForViewer } from "./visibility.js";
 import { viewerOf } from "./week-method.js";
 export function canResetProxyPassword(config, client) {

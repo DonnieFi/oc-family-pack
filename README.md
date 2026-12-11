@@ -4,12 +4,12 @@
 
 # OpenClaw Family Pack
 
-**The household week in the [OpenClaw](https://github.com/openclaw/openclaw) Control UI: calendars, the day's weather, and a chat with any of your agents.**
+**The household week in the [OpenClaw](https://github.com/openclaw/openclaw) Control UI: calendars, the day's weather, and chat with the household agent.**
 
-Version 0.4.1 — bundled Caddy password resets, safer approval routing, and Home Assistant voice identity.
+0.4.2 preview · Household chat, invite-only session sharing and guided Caddy installation.
 
 [![Version](https://img.shields.io/github/package-json/v/DonnieFi/oc-family-pack?label=version&color=e08a3a)](package.json)
-[![Status](https://img.shields.io/badge/status-0.4.1-orange)](CHANGELOG.md)
+[![Status](https://img.shields.io/badge/status-0.4.2-orange)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/github/license/DonnieFi/oc-family-pack?color=4ea674)](LICENSE)
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-%E2%89%A5%202026.11.3-ff5c5c)](https://docs.openclaw.ai/plugins/feature-plugins)
 [![Plugin type](https://img.shields.io/badge/plugin-feature-14b8a6)](https://docs.openclaw.ai/plugins/feature-plugins)
@@ -29,11 +29,11 @@ Version 0.4.1 — bundled Caddy password resets, safer approval routing, and Hom
 
 Family Pack is an OpenClaw **feature plugin** (`oc-family-pack`) for a household. It adds a **Family** page and **People** directory to the Control UI, a **Today** widget on the dashboard, and family tools for your agents. You see the week you are allowed to see, ask what is on, and change a calendar when the rules below allow it.
 
-Version 0.4.0 adds **optional proxy password resets from People**, safer household Discord approval setup, and optional Home Assistant voice identity. Password resets are disabled by default; 0.4.1 bundles a Caddy provider with a read-only setup check and keeps custom proxy adapters optional; see [Household LAN](HOUSEHOLD-LAN.md#optional-reset-a-proxy-password-from-people).
+Optional **proxy password resets from People** are disabled by default. The bundled Caddy provider includes a read-only setup check. See [Household LAN](HOUSEHOLD-LAN.md#optional-reset-a-proxy-password-from-people).
 
-It retains the **deeper integration with OpenClaw Multiplayer** introduced in 0.3.0: parents can link household roster cards directly to native OpenClaw profiles from **People** (with live reload, unique match hints, and native online presence dots), session-only roles can read the Family week and Today without broad read scopes, and `openclaw family access` previews native **Household Guest** and invite-only **`household-parent`** presets with account-aware DM isolation and sandbox tool denials.
+**Family and work on one Gateway.** A roster parent can manage family information. OpenClaw controls who can view or participate in a session. In **People**, link a household profile and check its online status. For shared sessions use [Multiplayer invitations](HOUSEHOLD-LAN.md#sharing-a-session-with-a-parent). Changing a roster role leaves work roles, agent tools and DM routing alone.
 
-The Family page does not need Discord. This version uses Discord for briefs, reminders, and for knowing who "me" is in chat. Control UI chat works as well. You do not pick another messaging service here.
+The Family page does not need Discord. Discord handles briefs, reminders and caller identity in Discord chat. Control UI chat works as well. You do not pick another messaging service here.
 
 It is built for the questions a household actually asks:
 
@@ -67,7 +67,7 @@ A signed-in kid already sees their own classes without pressing a chip. The Gate
 | --- | --- | --- |
 | Family page | Monday–Sunday week, dedicated top uniform strip, synced homework toggle, optional school-off mode (`showSchool: false`), person chips that filter the week and include that person's classes, Environment Canada weather, and a chat strip | Available |
 | People & Multiplayer | Native OpenClaw profile linking (`gatewayProfileId`), live online presence dots (`system-presence`), roster editing/saving, and native Household Guest & `household-parent` role presets | Available |
-| Today widget | Up to three highlight lines on the Control UI dashboard for the shared owner and roster parents. A fresh Home gets the card once. If you remove it, the Family page offers to pin it again | Available |
+| Today widget | Up to three highlights. On a single household agent, opening Family can add Today to a fresh Home for a parent. Shared fleets can add the widget manually. | Available |
 | Calendar changes | One write path from the page and from chat. A parent approves anything a kid cannot change alone. No undo | Available |
 | Daily and weekly briefs | 07:00 daily and Sunday 20:00 weekly, posted to the Discord summary channel you configure | Available |
 | Reminders | A lead time, quiet hours, and a per-person mode: direct message, summary channel, or off | Available |
@@ -80,13 +80,13 @@ A signed-in kid already sees their own classes without pressing a chip. The Gate
 
 | Requirement | Why |
 | --- | --- |
-| OpenClaw `2026.11.3` or newer, before `2026.12` | Feature plugin SDK (`feature-contract`, `feature-plugin`, `control-ui`). Built against `2026.11.3` and smoke-verified on `2026.11.3` and `2026.11.5`. See [Development](#development) for the post-update smoke. |
+| OpenClaw `2026.11.3` or newer | Feature plugin SDK (`feature-contract`, `feature-plugin`, `control-ui`). Built against `2026.11.3` with a minimum host of `2026.11.3`. See [Development](#development) for the post-update smoke. |
 | Node.js `>=24.16.0 <25` or `>=26.1.0` | Matches the OpenClaw runtime |
 | [`gog`](https://github.com/openclaw/gogcli) with Calendar access | Reads and writes Google Calendar using your default gog sign-in. `gog` runs on the Gateway host. The plugin does not switch between multiple Google accounts; use the default account for the family calendars |
 | **Custom plugin UI** lab enabled | Required for native pages from non-bundled plugins |
 | HTTPS or `127.0.0.1` | Native plugin pages need a secure origin |
 
-The peer range (`>=2026.11.3 <2026.12`) is install-admitting: the plugin builds against `2026.11.3` and has passed full isolated-Gateway smoke on `2026.11.3` and `2026.11.5`. Each newer `2026.11` patch should be verified with `OPENCLAW_SMOKE_ALLOW_TESTED_HOST=1 npm run smoke`.
+The minimum host is `2026.11.3`. Later releases are admitted automatically. Only versions that have passed the smoke are listed as tested.
 
 Weather uses Environment Canada's public API, so it needs no key and covers Canadian locations only.
 
@@ -96,11 +96,17 @@ Weather uses Environment Canada's public API, so it needs no key and covers Cana
 openclaw plugins install git:https://github.com/DonnieFi/oc-family-pack.git --accept-capabilities
 ```
 
-The repository ships its built `dist/`, so a git install does not build. A different host build than the one this repo was tested against must rebuild `dist/` with that host. `--accept-capabilities` confirms the plugin's native Control UI page, which runs with the signed-in operator's Gateway permissions. After a new commit on the installed branch, run `openclaw plugins update oc-family-pack`; the development smoke is for a checkout with `npm` and is not an installed-household step.
+Git installs use the committed `dist/`. Review the native UI capability before accepting it. If a host reports a stale UI hash, rebuild a staged copy with that host and validate it before switching versions.
+
+**Before upgrading on a shared Gateway**, run `openclaw family setup --agent HOUSEHOLD_AGENT_ID` with your dedicated agent ID. Review and apply the printed patch. On a multi-agent host without that setting, family chat and Discord delivery pause. Check existing parent roles for wildcard agents or access to other sessions. Upgrading leaves your existing host policy in place.
+
+[OpenClaw’s update guide](https://docs.openclaw.ai/cli/plugins/uninstall-and-update) requires a stopped Gateway for `openclaw plugins update oc-family-pack`. Schedule that operation. For an external plugin already updated on disk, supported hosts can use `openclaw plugins reload oc-family-pack --wait --json` outside an active plugin turn. Check `restartRequired` and the reported result before declaring success. Keep a single Gateway.
+
+For a new LAN proxy, run `openclaw family setup --install-caddy --confirm-install` on Windows, macOS or Debian/Ubuntu with package permissions. Linux packages may start the service. Verify HTTPS and per-person login using the [LAN guide](HOUSEHOLD-LAN.md). To save a password over HTTPS, authorized administrators use **People → Reset proxy password → Set new password** with the reset provider enabled.
 
 Calendar sign-in is `gog`, including on a headless Gateway. Run `openclaw family gog` and follow what it prints. A headless host takes two `gog auth add` commands: the first prints a URL, and the second exchanges the browser redirect (`openclaw family gog --auth-url '…'`). Repeat until it tells you to list calendars, then put those ids in the config below. The commands never pass `--readonly`. On a machine with a browser, `openclaw family gog --desktop` prints that sign-in instead of the two remote steps. If the Gateway service cannot see `gog` on `PATH`, set `gogPath` to the full path of the binary.
 
-`openclaw family setup` shows what is left: access mode, time zone, location, members, calendars, a Discord alerts channel, the morning, after-school, and weekend-preview briefs, and a garbage calendar feed. Each is marked Done or To do, then the next required step. The alerts channel, the three briefs, and the garbage feed are optional. A value already in the config, including a Discord channel OpenClaw already has, is Done and is not replaced. Add people with `--parent`, `--kid`, or `--guest`. It never writes config. It prints a members patch. Check it with `openclaw config patch --stdin --dry-run`, then run the same command without `--dry-run` to apply it. People already in the config keep their fields; when a Discord id or email is added to a legacy member with no explicit id, setup writes that id too. `--discord alex=ID` adds someone's Discord user id the same way. In LAN mode, setup also prints the `users.linkChannelIdentity` command that ties that id to the person's Gateway profile. The member record, the patch, and each checklist step are in [SETUP.md](SETUP.md). `openclaw family setup --guide` prints the next question in a resumable planning checklist. Supply answers with `--answer yes`, `--answer no`, or `--answer back` on the next invocation; it does not prompt for terminal input or execute the suggested commands. Location, the alerts channel, the three household briefs, and the garbage feed can also be skipped. cancel stops and does not say the checklist is complete. `--noninteractive` prints the same checklist as setup without `--guide`. `--dry-run` previews the chosen steps without saving answers or applying configuration. The guide remembers answers in the plugin's own database and never writes the Gateway config.
+`openclaw family setup` shows what is left: access mode, time zone, location, members, calendars, a Discord alerts channel, the morning, after-school, and weekend-preview briefs, and a garbage calendar feed. Each is marked Done or To do, then the next required step. The alerts channel, the three briefs, and the garbage feed are optional. A value already in the config, including a channel already selected in Family Pack, is Done and is not replaced. Add people with `--parent`, `--kid`, or `--guest`. It never writes config. It prints a members patch. Check it with `openclaw config patch --stdin --dry-run`, then run the same command without `--dry-run` to apply it. People already in the config keep their fields; when a Discord id or email is added to a legacy member with no explicit id, setup writes that id too. `--discord alex=ID` adds someone's Discord user id the same way. In LAN mode, setup also prints the `users.linkChannelIdentity` command that ties that id to the person's Gateway profile. The member record, the patch, and each checklist step are in [SETUP.md](SETUP.md). `openclaw family setup --guide` prints the next question in a resumable planning checklist. Supply answers with `--answer yes`, `--answer no`, or `--answer back` on the next invocation; it does not prompt for terminal input or execute the suggested commands. Location, the alerts channel, the three household briefs, and the garbage feed can also be skipped. cancel stops and does not say the checklist is complete. `--noninteractive` prints the same checklist as setup without `--guide`. `--dry-run` previews the chosen steps without saving answers or applying configuration. The guide remembers answers in the plugin's own database and never writes the Gateway config.
 
 To try the page before you connect a calendar, set `demo: true` (see below). Add your configuration, then enable the plugin:
 
@@ -130,7 +136,7 @@ Then open **Family** from the Control UI sidebar. The page is `/plugin?plugin=oc
 
 ## Configuration
 
-Family Pack reads `plugins.entries["oc-family-pack"].config`. Each person needs a `name`; `email`, `phone`, `discordId`, `aliases`, and `profileId` are optional. Someone with no Discord account still loads, and setup warns that this version can't send them reminders or briefs. Email and phone are stored on the contact card and are not notification routes. `id` is the household person id. When it is omitted it still loads as the login, else a slug of the name, so an existing roster keeps its calendar owners. A hand-written email login without an explicit `id` keeps the full address as its id for upgrade compatibility; set an explicit local-part `id` for a new person instead. `openclaw family setup --materialize-ids` prints a patch that writes those ids down. After that, changing a name or a login does not change the id. The week page and `family.members` call it `memberId`. `email` and `phone` are stored on the card. The week, briefs, and logs do not show them. Setup prints an email back to the parent running it, inside the config patch. `family_contact` can read one person's email and phone, and only for the operator. `aliases` are the names the family uses in chat, such as `Mom`, `Dad`, or `Aunt Jo`; they are addressing only and never grant a page or Discord identity. `family_members` lists the roster (id, name, role, aliases) without contacts. A `profileId`, when set, is that person's trusted-proxy username (the value your proxy sends in `X-Forwarded-User`), stored in lower case. `login` is another name for that same field. Family Pack matches it exactly, so it must be the same name the Gateway signs that person in as. It is not the Gateway's internal profile id. `gatewayProfileId`, when set, is that internal profile id, and the page matches it only when the host attests the profile; if it disagrees with the signed-in username, the viewer is a guest. A member id sent by the browser is not identity. A calendar's owners are member ids. A school calendar belongs to the student. The People page shows the same roster. Parents can preview a config patch or save edits directly. In solo mode the shared owner is a parent, so anyone who opens the Control UI can see contact cards; use LAN mode for a shared family tablet.
+Family Pack reads `plugins.entries["oc-family-pack"].config`. Each person needs a `name`; `email`, `phone`, `discordId`, `aliases`, and `profileId` are optional. Someone with no Discord account still loads, and setup warns that this version can't send them reminders or briefs. Email and phone are stored on the contact card and are not notification routes. `id` is the household person id. When it is omitted it still loads as the login, else a slug of the name, so an existing roster keeps its calendar owners. A hand-written email login without an explicit `id` keeps the full address as its id for upgrade compatibility; set an explicit local-part `id` for a new person instead. `openclaw family setup --materialize-ids` prints a patch that writes those ids down. After that, changing a name or a login does not change the id. The week page and `family.members` expose `memberId`. Email-shaped IDs and IDs in the reserved `member-` plus 32 hex digits format get stable opaque references on those surfaces. Keep the original ID for config, ownership and history. `email` and `phone` are stored on the card. The week, briefs, and logs do not show them. Setup prints an email back to the parent running it, inside the config patch. `family_contact` can read one person's email and phone, and only for the operator. `aliases` are the names the family uses in chat, such as `Mom`, `Dad`, or `Aunt Jo`; they are addressing only and never grant a page or Discord identity. `family_members` lists the roster (id, name, role, aliases) without contacts. A `profileId`, when set, is that person's trusted-proxy username (the value your proxy sends in `X-Forwarded-User`), stored in lower case. `login` is another name for that same field. Family Pack matches it exactly, so it must be the same name the Gateway signs that person in as. It is not the Gateway's internal profile id. `gatewayProfileId`, when set, is that internal profile id, and the page matches it only when the host attests the profile; if it disagrees with the signed-in username, the viewer is a guest. A member id sent by the browser is not identity. A calendar's owners are member ids. A school calendar belongs to the student. The People page shows the same roster. Parents can preview a config patch or save edits directly. In solo mode the shared owner is a parent, so anyone who opens the Control UI can see contact cards; use LAN mode for a shared family tablet.
 
 ```json5
 {
@@ -190,7 +196,7 @@ A school notice stays on the day. Uniform notes appear once in the dedicated **U
 
 The weather card shows current conditions, today's high and low, and the next forecast periods. It only works in Canada. Elsewhere the card says so.
 
-The chat strip is labeled "Chat with". It opens any agent that signed-in person can already open. It does not grant a new agent.
+**Chat with** opens the household agent only when the Gateway allows it. Use OpenClaw’s session list to view an invitation. Family Pack never invites a parent automatically.
 
 The week grid has its own **Today** jump. That is not the dashboard widget. The widget id is `family-today`. It sits on the Control UI dashboard and shows up to three highlight lines. When the day is quiet it says "Looks like a quiet day — nothing urgent." When the read fails it says "Couldn't load today." Without read access it says "You need read access to see today." The week page, without read access, says "You need read access to see the family week." The widget's Home seed and pin prompt are parent-only; a kid still sees the week page.
 
@@ -222,7 +228,7 @@ The daily brief posts at 07:00 in the household time zone. The send window runs 
 
 Reminders use the lead times you set, 15 minutes if you set none. Quiet hours default to 22:00–07:00. A reminder that comes due during quiet hours waits, and is sent in the hour after quiet hours end. All-day events are not reminders.
 
-Each person has a mode: `dm`, `channel`, or `off`. Omitted means `off`, even when they have a `discordId`; DMs are opt-in. Ask on Discord with `set_reminder_mode`, or preview a config patch in People and apply it; the shared owner can change anyone's mode. `dm` is a Discord direct message. `channel` mentions them in the summary channel, so that channel has to be set. `off` sends nothing. A person can change their own mode; changing someone else's needs a parent.
+Each person has a mode: `dm`, `channel`, or `off`. Omitted means `off`, even when they have a `discordId`; DMs are opt-in. People edits the default and shows any active chat preference. The latest `set_reminder_mode` choice takes precedence across restarts. Change it in chat, including when turning delivery off. `dm` is a Discord direct message. `channel` mentions them in the summary channel, so that channel has to be set. `off` sends nothing. A person can change their own mode; changing someone else's needs a parent.
 
 Household briefs are separate, and each one runs only when its clock time is set:
 
@@ -236,7 +242,11 @@ Garbage day is not required. With `garbageIcsUrl` set, `garbage_schedule` answer
 
 Point agents at the `family` skill, [skills/family/SKILL.md](skills/family/SKILL.md). It teaches `family_members`, `family_today`, `family_schedule`, `garbage_schedule`, and `set_reminder_mode`. Follow that file. This README does not repeat its rules.
 
-On Discord, "me" is the roster person with that Discord account. Off Discord, the owner flag is the shared owner and does not name a person.
+On Discord, "me" is the roster person with that Discord account. A verified Home Assistant account can also use "me" for calendar reads. Other owner sessions represent the shared owner.
+
+### Optional Home Assistant caller identity
+
+Link the signed-in Home Assistant account in **People**. A bridge with caller-bound `per_conversation` sessions can identify that member for schedule and Today reads. Unbound turns and speaker labels receive guest scope. Voice cannot look up contacts, change reminders or submit calendar changes for approval. Verify the bridge and Gateway together before enabling it. The synthetic tests cover Family Pack's side only.
 
 ## How it fits into OpenClaw
 
@@ -245,7 +255,7 @@ Family Pack reuses what OpenClaw already owns instead of rebuilding it.
 | Need | Owned by |
 | --- | --- |
 | Who someone is on the page | OpenClaw Multiplayer identity: the Gateway's host-attested profile (`gatewayProfileId`, linked in **People**) or trusted-proxy sign-in (`profileId`). A member id from the browser is never used |
-| Online presence & roles | OpenClaw `system-presence` (green dot on linked People cards) and native **Household Guest** / invite-only **`household-parent`** presets printed by `openclaw family access` |
+| Online presence & roles | OpenClaw `system-presence` (green dot on linked People cards) and native **Household Guest** / invite-only **`household-parent`** presets printed by `openclaw family access guest-preset` |
 | Who someone is in Discord | The roster `discordId`, set with `openclaw family setup --discord NAME=ID`. In LAN mode, setup also prints the `users.linkChannelIdentity` command that ties it to the person's Gateway profile |
 | Sign-in for each family member | [Multi-user Gateway](https://docs.openclaw.ai/concepts/multi-user). See [Household access](#household-access) |
 | Google Calendar access | `gog`, on the Gateway host |
@@ -259,11 +269,11 @@ Each family operation is defined once and shared by the page and the agent tools
 Family Pack is local only. `openclaw family access` says which mode the Gateway is in and what's left to set up. It changes nothing.
 
 - **Solo.** Everyone who opens the Control UI is the owner. Family members use Discord, where the bot knows who's talking. Nothing extra to install.
-- **LAN.** Needs a proxy on the Gateway machine that serves HTTPS and signs each person in. Caddy is the worked example, and any proxy that follows the printed rules works. Each person signs in with their own username and password. `openclaw family access lan --parent alex --kid riley` prints the Caddyfile, the Gateway config, the roles and the `users.setRole` steps. Passwords are never asked for or stored. [HOUSEHOLD-LAN.md](HOUSEHOLD-LAN.md) walks through the switch in order, including how to undo it.
+- **LAN.** Needs a proxy on the Gateway machine that serves HTTPS and signs each person in. Caddy is the worked example, and any proxy that follows the printed rules works. Each person signs in with their own username and password. `openclaw family access lan --parent alex --kid riley` prints the Caddyfile, the Gateway config, the roles and the `users.setRole` steps. The LAN setup command never asks for passwords. Optional resets are separate. [HOUSEHOLD-LAN.md](HOUSEHOLD-LAN.md) walks through the switch in order, including how to undo it.
 
 In LAN mode there's no sign-out and no way to switch accounts. A browser stays signed in as whoever used it first, until you clear its saved data for this site. On a shared laptop, give each person their own browser profile. A trusted-proxy Gateway is treated as LAN even if `accessMode` is unset; setting `accessMode: "lan"` makes it explicit. A device token with no device identity is refused by the Gateway before the plugin runs. After the printed LAN roles are applied, a paired device token with no verified user is refused at connect. If the host still accepts that session, the plugin treats it as a guest and shows shared calendars only. In solo mode, leave it `"solo"` or unset. If you want a sign-in page, sign-out or passkeys, upgrade to Authelia.
 
-Calendar approvals go to a parent through OpenClaw's plugin approvals. The LAN role block now gives parents `operator.approvals`; in LAN mode, `openclaw family setup` also prints the `approvals.plugin` Discord targets for the roster parents. Apply both, enable writes for the proof window, prove a kid's shared-calendar change reaches a parent, then enable reminders and briefs.
+Family Pack uses OpenClaw’s plugin approvals. Parents need `operator.approvals`. For a new LAN, review the proposed parent Discord targets. If forwarding is already configured, setup preserves it and flags routes that need review. Confirm a kid’s shared-calendar request reaches a parent before enabling routine writes.
 
 ## Privacy
 
@@ -298,13 +308,25 @@ rm -rf "${OPENCLAW_STATE_DIR:-$HOME/.openclaw}/plugins/oc-family-pack"
 
 `openclaw plugins pack` builds a single-file archive. This plugin loads `dist/store-worker.js` from the same directory as the main file, and pack rejects that layout, so a pack artifact will not run. Git installs and npm installs keep the files side by side and are unaffected.
 
+## Release checks
+
+Build and validate before packaging. `npm pack --ignore-scripts` includes the active UI hash, runtime modules, skill, icon and public guides. The package keeps npm publication disabled. For a clean checkout at the exact source commit, preview the [ClawHub code plugin](https://docs.openclaw.ai/clawdhub) without publishing it.
+
+```sh
+npm run build
+npm run validate
+archive=$(npm pack --ignore-scripts --silent)
+clawhub package publish "$archive" --family code-plugin --dry-run --json \
+  --source-repo DonnieFi/oc-family-pack --source-commit "$(git rev-parse HEAD)"
+```
+
 ## Development
 
 ```bash
 npm install
 npm run build      # backend and Control UI bundle
 npm run validate   # manifest and schema
-npm test
+npm test           # includes a temporary Gateway for Discord delivery
 npm run check      # typecheck, script typecheck, tests, validate, build --check, dist staleness, and the store-worker check
 ```
 
@@ -312,14 +334,12 @@ After browser-only changes, rebuild and use **Plugins → Advanced → Customize
 
 ### Preparing for the next host
 
-The plugin pins the host it builds against (`2026.11.3`) with peer range `>=2026.11.3 <2026.12`, and has passed full isolated-Gateway smoke on `2026.11.3` and `2026.11.5` (`OPENCLAW_SMOKE_ALLOW_TESTED_HOST=1 npm run smoke`).
+The build SDK is fixed for reproducible artifacts. A later CLI may report a stale Control UI hash. Rebuild in a separate checkout with that CLI using `openclaw plugins build` followed by `openclaw plugins validate`. Keep the repository build on the development SDK. The runtime host range has no upper bound. Use a test machine for the smoke because it starts a temporary Gateway.
 
-When a new host is published:
-
-1. Update the exact `openclaw` devDependency and lockfile, `openclaw.build.openclawVersion`, `install.minHostVersion`, `compat.pluginApi`, the peer lower bound, and `src/host-pin.test.ts` together. Move the peer cap to the next line when the month changes. Update the tested-version documentation only after proof passes.
+1. When raising the minimum, update the peer range, install minimum, plugin API minimum and host test together. Keep the build SDK, lockfile and build metadata aligned. Record tested versions only after verification.
 2. Run `npm run build` and `npm run check`, then `OCFP_SMOKE_HOST_BIN=/absolute/path/to/openclaw npm run smoke` against that exact host. The smoke uses isolated state and synthetic calendars, and checks People RPC access for parent/read-only roles.
 3. Back up the intended host. Preview and apply `openclaw family setup --materialize-ids` so person/device ids are explicit before renaming or extending the roster. Inspect the whole-list patch before applying it.
-4. Pilot with briefs/reminders disabled (omit delivery schedules/summary channel and set member reminders to `off`) and `writes: "off"`. Check the rendered Family and People pages, parent/kid access, and the intended calendar reads before enabling writes or delivery.
+4. Pilot with briefs/reminders disabled (omit delivery schedules/summary channel and set member reminders and any stored chat overrides to `off`) and `writes: "off"`. Check the rendered Family and People pages, parent/kid access, and the intended calendar reads before enabling writes or delivery.
 
 Use People or the setup command to add family members. People can save roster and device card edits or preview the resulting patch. The plugin roster is the one directory: do not maintain a second competing contact store. Device reservations are IPv4-only stored metadata; they never configure the router. Existing IPv6 reservations must be removed or replaced with IPv4 before upgrading.
 
@@ -329,34 +349,24 @@ Before the first family day, run this on a test state directory or an isolated G
 
 1. Apply the `family setup` members patch, then `family setup --materialize-ids`; every person must have an explicit `id`.
 2. Add every `discordId` and choose solo or LAN with `family access`.
-3. In LAN mode, apply both printed blocks: the proxy/`allowUsers` config and the roles/`identityScopes` config. Run the printed `users.setRole` commands, and link each Discord id with `users.linkChannelIdentity` after first sign-in.
-4. In LAN mode, apply the printed `approvals.plugin` block for parents if writes will be enabled.
+3. For a new household-only LAN, review the proxy and role blocks before applying them. For an existing Multiplayer Gateway, preserve its policies and review `openclaw family access check`. Verify Discord links with `users.linkChannelIdentity`.
+4. Verify that approval forwarding reaches only the intended parents for household requests. Preserve existing work routing.
 5. Sign in as each person and check the Family page and `family.week`. As a parent, also check the People page and Today widget. Send one Discord DM and one channel message from each member who has a Discord id. Send one message from an account that is not in the roster; it must stay a guest.
 6. Check that no email, phone, Discord id, or device address appears in the week payload, page, or logs. `family setup` repeats the config-level checks and prints the first step still missing.
 
 Only then run the writes/delivery pass: enable writes, prove a kid's shared write is approved by a parent and not by the kid, then enable reminders and briefs for one controlled channel.
 
-OpenClaw plugin APIs are experimental, so this plugin tracks host releases rather than claiming to work everywhere. **Built against `2026.11.3` and smoke-tested on `2026.11.3` & `2026.11.5`.** After you run `openclaw update`, run the smoke to check this plugin against your new host:
+OpenClaw plugin APIs are experimental, so this plugin tracks host releases rather than claiming to work everywhere. **Built against `2026.11.3`.** On a test machine after `openclaw update`, run the smoke to check this plugin against your new host:
 
 ```bash
 npm run smoke
 ```
 
-It boots a throwaway Gateway on a temp state dir and a free loopback port, never touching your running one. It also uses the port 10 above, and refuses any pair that is busy or would touch the live Gateway's 18789 or 18799. To pin it, set `OCFP_SMOKE_PORT=19789`, which uses 19789 and 19799. The checks include: the plugin loads, the manifest validates, a real `family.week` call matches the contract schema, a signed-in kid sees shared calendars and the calendars they own, the page registers, and the plugin's host-payload limits still agree with the host's own. A break fails with the name of the step that broke. It tests the OpenClaw build you actually run, not the pinned devDependency: it looks for an `openclaw` outside this repo's own `node_modules/.bin`, and fails by name if there is none. Set `OCFP_SMOKE_HOST_BIN` to point it at a specific binary, or `OCFP_SMOKE_KEEP=1` to keep the throwaway state for inspection. If your host is a different build than the one this repo was tested against, the smoke stops at the manifest step and tells you to rebuild `dist/` with that host.
+It boots a throwaway Gateway on a temp state dir and a free loopback port, never touching your running one. It also uses the port 10 above, and refuses any pair that is busy or would touch the live Gateway's 18789 or 18799. To pin it, set `OCFP_SMOKE_PORT=19789`, which uses 19789 and 19799. The checks include: the plugin loads, the manifest validates, a real `family.week` call matches the contract schema, a signed-in kid sees shared calendars and the calendars they own, the page registers, and the plugin's host-payload limits still agree with the host's own. A break fails with the name of the step that broke. It tests the OpenClaw build you actually run, not the pinned devDependency: it looks for an `openclaw` outside this repo's own `node_modules/.bin`, and fails by name if there is none. Set `OCFP_SMOKE_HOST_BIN` to point it at a specific binary, or `OCFP_SMOKE_KEEP=1` to keep the throwaway state for inspection. For a different host version the smoke rebuilds only its staged copy. Two builds with the same version may still produce different UI hashes.
 
 ## Roadmap
 
 Shipped work is checked. Chores are still later. This version has no undo, no messaging-service picker, no standalone Home Assistant integration, no RSVP, and no appearance themes.
-
-### Optional Home Assistant caller identity
-
-A Gateway bridge that supports caller-bound `per_conversation` sessions can pass
-a signed-in HA account for calendar reads. Link the HA account in **People**.
-Speaker labels, anonymous callers, and legacy unbound turns get shared-calendar
-guest scope. Voice identity does not grant calendar-write or reminder permissions.
-This is a source integration, not a tested co-install with the private DonnieFi
-bridge pair. Its declared Gateway peers do not overlap Family Pack’s supported
-host range.
 
 - [x] Family page: Monday–Sunday week, weather, and chat strip
 - [x] Add and change events from chat and the page

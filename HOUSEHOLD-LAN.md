@@ -1,6 +1,15 @@
 # Switching a Gateway to household LAN mode
 
-This moves a Gateway from the shared token to one sign-in per family member, through a proxy on the same machine, and pairs with OpenClaw Multiplayer (native profile linking and live online presence in **People**, plus the Household Guest and invite-only `household-parent` access presets with account-aware DM isolation and sandbox tool denials). It stays local: nothing here makes the Gateway reachable from the internet.
+This guide moves a household-only Gateway from a shared token to separate local sign-ins. If you already use [OpenClaw Multiplayer](https://docs.openclaw.ai/start/multiplayer), keep your authentication, default role, work profiles, DM routing and tool policy. Skip the cutover and follow the sharing steps below.
+
+## Sharing a session with a parent
+
+1. Choose a dedicated household agent. Run `openclaw family setup --agent HOUSEHOLD_AGENT_ID` and apply the reviewed patch. Configure sandboxing and limit the agent’s tools separately. One Gateway shares a trust boundary.
+2. On hosts supporting `sessions.others: "invited"` (2026.11.5 or later), run `openclaw family access guest-preset`. It previews `household-parent` and `household-guest` without changing existing roles. Validate the JSON with `openclaw config patch --stdin --dry-run`. An administrator assigns a suitable role to a separate household profile. Preserve the existing work profile.
+3. The session owner invites the parent in OpenClaw. Start with view access. Check that the invited session opens, another private session stays hidden and removing the invitation withdraws access. Grant participation only when intended. Family membership alone grants no session access.
+4. For a new LAN the compatible baseline is own sessions only (`others: "none"`). On older hosts keep this setting until invitations are supported. Existing broad parent policies require manual review.
+
+## New household LAN
 
 When the Gateway uses trusted-proxy auth, Family Pack treats the household as LAN even if `accessMode` is unset; setting `accessMode: "lan"` makes it explicit. A device token with no device identity is refused by the Gateway before the plugin runs. After the printed LAN roles are applied, a paired device token with no verified user is refused at connect. If the host still accepts that session, the plugin treats it as a guest and shows shared calendars only. Revoke device tokens from shared and kid devices anyway: a token left behind still reaches the Gateway.
 
@@ -10,7 +19,9 @@ Start by printing your setup. Every step below uses its output.
 openclaw family access lan --parent alex --kid riley
 ```
 
-The command checks whether a Caddy executable can report its version. It does not establish that Caddy is trusted, configured, running, serving HTTPS, or correctly authenticating users. If no binary is found, Windows users can explicitly approve installation with `openclaw family access lan --install-caddy --confirm-install`. This uses winget's `CaddyServer.Caddy` package with user scope; review the package and its terms first. It does not configure or start Caddy, change the firewall or apply a Gateway patch. Re-run the access command after installation. On other platforms use [Caddy's installation guide](https://caddyserver.com/docs/install), or configure a compatible existing proxy. An unknown or failing detection is not treated as a missing package and is never overwritten automatically.
+Run `openclaw family setup --install-caddy --confirm-install` as a separate step if Caddy is missing. The equivalent `openclaw family access lan --install-caddy --confirm-install` still works. On Windows this uses the user-scoped winget package. On macOS it uses Homebrew. Debian and Ubuntu use `apt-get` with configured repositories and existing package permissions. The package may start the system service. Review port use and package terms first. If permissions are missing, have an administrator install the package. Never run the Gateway as root for setup.
+
+The installer verifies Caddy 2 and stops on an unrecognized executable. It leaves Gateway authentication, Caddy configuration, certificates and firewall rules to the operator. Run `openclaw family access caddy` to inspect reset readiness. See [Caddy installation](https://caddyserver.com/docs/install) for other platforms.
 
 ## 1. List what uses the shared token
 
@@ -44,7 +55,7 @@ Save the printed Caddyfile. Replace `LAN_ADDRESS` with this machine's address on
 caddy reload --config ./Caddyfile
 ```
 
-On Windows, install Caddy separately using its [official installation guide](https://caddyserver.com/docs/install). Family Pack prints this configuration but does not install Caddy, create a Windows service, or open a firewall port. `caddy reload` requires a running Caddy instance; for an initial foreground test in PowerShell, use `caddy run --config .\Caddyfile`, then run reload from another terminal if needed. A foreground process is not a persistent service.
+On Windows, use the optional installation step above or the [official installation guide](https://caddyserver.com/docs/install). Family Pack does not create a Windows service or open a firewall port. `caddy reload` requires a running Caddy instance; for an initial foreground test in PowerShell, use `caddy run --config .\Caddyfile`, then run reload from another terminal if needed. A foreground process is not a persistent service.
 
 Anything else running on this machine can sign in as any family member. Run only the proxy and the Gateway here.
 
@@ -119,11 +130,11 @@ The person gets the new role the next time they load the page.
 
 Verify a parent and a kid in separate browser profiles or devices. Confirm the names and role-limited calendar/People views, and deny contact details to the kid. If verification fails, restore the saved config and restart instead of leaving an unverified LAN cutover active. If the trusted-proxy Gateway will not accept the local CLI during recovery, stop it through its service owner before restoring the backup; do not delete or regenerate its original token.
 
-A roster role and a Gateway role are separate. `openclaw family access lan` writes `identityScopes`, and `users.setRole` writes the host role. `members[].role` in the plugin config decides Discord calendar writes, page writes, People, and approvals. Run `openclaw family access role NAME=ROLE` when someone changes role to print all three updates together. `openclaw family setup` checks `identityScopes` against `members[].role`, and `openclaw family access check` compares `users.list`, `identityScopes`, and the roster.
+`openclaw family access role alex=parent` previews a Family roster change only. The roster governs family data and calendar permissions. Page writes also need host permission. `openclaw family access check` reviews linked profiles, agent restrictions, scopes and session policy. Role names can differ. Check actual invitations in OpenClaw.
 
 ## 10. Calendar approvals
 
-If a kid will change a shared calendar, apply the `approvals.plugin` block that `openclaw family setup` prints in LAN mode. It routes the approval to the roster parents' Discord DMs. The LAN role setup gives `operator.approvals` to parents. If the Gateway has multiple Discord accounts, set Family Pack's `discordAccount` to the household bot. If it has multiple agents, setup scopes forwarding to the household agent: it uses `agentId` or a clear account-wide binding for the configured family bot. If neither is set, run `openclaw family setup --agent AGENT_ID` and apply that patch first. The filter is per agent, not per plugin: other plugins' approvals for that agent can still use this route.
+For a kid’s shared-calendar changes, review the `approvals.plugin` block from setup. Choose `discordAccount` when there are several bots. A multi-agent host requires an explicit `agentId`. The filter covers all plugins on that agent. Existing approval routes require manual review. Never replace work forwarding with household targets.
 
 Review any existing `approvals.plugin` configuration before applying the block; it is a shared Gateway setting. If the household bot uses native Discord approvals, make its `execApprovals.approvers` list parent-only as well. Setup warns about Discord forwarding destinations outside the current parent roster, about non-parents on the household bot’s configured native list, and about roster kids or guests on other native lists. It does not change Gateway settings for you.
 

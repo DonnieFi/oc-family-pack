@@ -352,6 +352,19 @@ export function registerFamilyCli(
   },
 ): void {
   const write = deps.write ?? ((text: string) => console.log(text));
+  const proxyRun = deps.proxyRun ?? ((file, args) => execFileAsync(file, args, { timeout: args[0] === "install" ? 180_000 : 5_000, maxBuffer: 1024 * 1024 }));
+  const install = async (opts: AccessOptions) => {
+    if (!opts.installCaddy || Object.entries(opts).some(([key, value]) =>
+      value && key !== "installCaddy" && key !== "confirmInstall")) {
+      write("Use --install-caddy --confirm-install on its own.");
+      process.exitCode = 1;
+      return;
+    }
+    const probe = await probeCaddy(proxyRun, deps.proxyPlatform);
+    const result = await installCaddy(proxyRun, probe, opts.confirmInstall === true, deps.proxyPlatform);
+    write(result.message);
+    process.exitCode = result.ok ? 0 : 1;
+  };
   const family = program.command("family").description("Set up family calendars, members, and household access");
   family
     .command("gog")
@@ -374,11 +387,11 @@ export function registerFamilyCli(
     .description("Report the household sign-in mode, check roles, or print the setup for one")
     .argument("[mode]", "solo, lan, role, check, guest-preset, or caddy")
     .argument("[names...]", "People with no role flag, or NAME=ROLE pairs for role")
-    .option("--parent <name...>", "Parents: full access and every session")
+    .option("--parent <name...>", "Parents: household writes and their own sessions")
     .option("--kid <name...>", "Kids: read, and write their own sessions")
     .option("--guest <name...>", "Guests: read only")
-    .option("--install-caddy", "Offer an explicitly confirmed Windows Caddy installation")
-    .option("--confirm-install", "Approve the Caddy installation with winget")
+    .option("--install-caddy", "Install Caddy using winget, brew or apt-get")
+    .option("--confirm-install", "Approve package installation (apt may start the service)")
     .option("--caddyfile <path>", "Absolute host Caddyfile path for access caddy")
     .option("--caddy-container <name>", "Use an existing Docker Caddy container")
     .option("--container-caddyfile <path>", "Absolute Caddyfile path inside the container")
@@ -391,7 +404,6 @@ export function registerFamilyCli(
     .option("--proxy-user <username>", "Username to verify; password is read from OPENCLAW_FAMILY_PROXY_PASSWORD")
     .option("--proxy-ca <path>", "Path to the proxy's public CA certificate")
     .action(async (mode: string | undefined, names: string[] | undefined, opts: AccessOptions & CaddyCliOptions) => {
-      const proxyRun = deps.proxyRun ?? ((file, args) => execFileAsync(file, args, { timeout: file === "winget.exe" ? 180_000 : 5_000, maxBuffer: 1024 * 1024 }));
       if (mode === "caddy" || hasCaddyOptions(opts)) {
         if (mode !== "caddy" || names?.length || opts.parent || opts.kid || opts.guest || opts.verifyProxy || opts.proxyUrl || opts.proxyUser || opts.proxyCa || opts.installCaddy || opts.confirmInstall) {
           write("Use the Caddy options with openclaw family access caddy, separately from LAN installation or proxy verification.");
@@ -424,11 +436,12 @@ export function registerFamilyCli(
           process.exitCode = 1;
           return;
         }
-        const probe = await probeCaddy(proxyRun, deps.proxyPlatform);
-        const installed = await installCaddy(proxyRun, probe, opts.confirmInstall === true, deps.proxyPlatform);
-        write(installed.message);
-        process.exitCode = installed.ok ? 0 : 1;
-        return;
+        if (names?.length) {
+          write("Install Caddy separately from roster setup.");
+          process.exitCode = 1;
+          return;
+        }
+        return install(opts);
       }
       const gateway = deps.gateway ?? (isRecord(deps.host) ? deps.host.gateway : undefined);
       const port = gatewayPort(gateway);
@@ -438,7 +451,7 @@ export function registerFamilyCli(
       const agents = deps.host !== undefined ? hostAgents(deps.host) : undefined;
       const householdAgentId = typeof pluginCfg.agentId === "string" && pluginCfg.agentId.trim() !== "" ? pluginCfg.agentId.trim() : undefined;
       const profiles =
-        deps.profiles ?? (mode === "role" || mode === "check" ? await readGatewayProfiles(deps.run, port) : undefined);
+        deps.profiles ?? (mode === "check" ? await readGatewayProfiles(deps.run, port) : undefined);
       const result = runAccess(
         gateway,
         mode,
@@ -453,7 +466,6 @@ export function registerFamilyCli(
           ...(members !== undefined ? { members } : {}),
           ...(profiles !== undefined ? { profiles } : {}),
           ...(agents !== undefined ? { agentIds: agents.ids } : {}),
-          ...(agents?.defaultId !== undefined ? { defaultAgentId: agents.defaultId } : {}),
           ...(householdAgentId !== undefined ? { householdAgentId } : {}),
           ...(deps.host !== undefined ? { sandboxConfigured: sandboxConfigured(deps.host, householdAgentId ?? agents?.defaultId) } : {}),
         },
@@ -471,13 +483,16 @@ export function registerFamilyCli(
     .option("--guest <name...>", "Guests to add to the family")
     .option("--discord <name=id...>", "Discord user IDs, like alex=123456789012345678")
     .option("--email <name=address...>", "Email addresses, like riley=riley@example.com")
-    .option("--agent <id>", "Household agent id for briefs and kid/guest chat")
+    .option("--agent <id>", "Household agent for chat, delivery and approvals")
     .option("--materialize-ids", "Print a patch that writes the member and device ids this config already uses")
+    .option("--install-caddy", "Install Caddy using winget, brew or apt-get")
+    .option("--confirm-install", "Approve package installation (apt may start the service)")
     .option("--guide", "Plan remaining steps and remember answers; does not apply config")
     .option("--dry-run", "With --guide, preview without saving answers")
     .option("--noninteractive", "With --guide, print the checklist instead of asking")
     .option("--answer <choice...>", "Answers for --guide, in order: yes, no, back, skip, or cancel")
     .action(async (opts: AccessOptions & { discord?: string[]; email?: string[]; agent?: string; materializeIds?: boolean; guide?: boolean; dryRun?: boolean; noninteractive?: boolean; answer?: string[] }) => {
+      if (opts.installCaddy || opts.confirmInstall) return install(opts);
       const gog = await diagnoseGog(deps.run, deps.gogPath ? { gogPath: deps.gogPath } : {});
       const zone = deps.hostZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
       const result = planSetup(

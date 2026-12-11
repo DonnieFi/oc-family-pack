@@ -296,6 +296,7 @@ test("People exposes optional Home Assistant user id and voice speaker id under 
     if (method === DIRECTORY_METHOD) {
       return {
         demo: false,
+        reminderModes: { "person-riley": "off" },
         members: [{ ...RILEY, haUserId: "ha-riley-1", speakerId: "riley" }],
       };
     }
@@ -307,6 +308,7 @@ test("People exposes optional Home Assistant user id and voice speaker id under 
   page.container.querySelector<HTMLButtonElement>(".ocfp-person")?.click();
   const signInSection = [...page.container.querySelectorAll(".ocfp-people-group")].find((section) => section.querySelector("h3")?.textContent === "Sign-in & linked accounts");
   assert.ok(signInSection);
+  assert.match(signInSection.textContent ?? "", /Active reminder mode is off/);
   const haInput = signInSection.querySelector<HTMLInputElement>('input[aria-label="Home Assistant user id"]');
   const speakerInput = signInSection.querySelector<HTMLInputElement>('input[aria-label="Voice speaker id"]');
   assert.ok(haInput);

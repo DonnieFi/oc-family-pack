@@ -29,7 +29,7 @@ function rawRoster(raw) {
         calendars: Array.isArray(config.calendars) ? config.calendars : [],
     };
 }
-const EDIT_KEYS = ["id", "create", "displayName", "login", "gatewayProfileId", "email", "phone", "discordId", "haUserId", "speakerId", "aliases", "lobsterPreferences", "role", "color", "reminders", "devices"];
+const EDIT_KEYS = ["id", "create", "expected", "displayName", "login", "gatewayProfileId", "email", "phone", "discordId", "haUserId", "speakerId", "aliases", "lobsterPreferences", "role", "color", "reminders", "devices"];
 function parseEdits(value) {
     if (!Array.isArray(value))
         return undefined;
@@ -42,6 +42,11 @@ function parseEdits(value) {
                 return undefined;
         }
         const edit = { id: entry.id };
+        if ("expected" in entry) {
+            if (!isRecord(entry.expected))
+                return undefined;
+            edit.expected = entry.expected;
+        }
         if ("create" in entry) {
             if (entry.create !== true)
                 return undefined;
@@ -60,15 +65,13 @@ function parseEdits(value) {
                 return undefined;
             edit[key] = field;
         }
-        if ("lobsterPreferences" in entry) {
-            if (!Array.isArray(entry.lobsterPreferences) || entry.lobsterPreferences.some((item) => typeof item !== "string"))
+        for (const key of ["lobsterPreferences", "aliases"]) {
+            if (!(key in entry))
+                continue;
+            const items = entry[key];
+            if (!Array.isArray(items) || items.some(item => typeof item !== "string"))
                 return undefined;
-            edit.lobsterPreferences = entry.lobsterPreferences;
-        }
-        if ("aliases" in entry) {
-            if (!Array.isArray(entry.aliases) || entry.aliases.some((alias) => typeof alias !== "string"))
-                return undefined;
-            edit.aliases = entry.aliases;
+            edit[key] = items;
         }
         if ("devices" in entry) {
             if (!Array.isArray(entry.devices))
@@ -124,15 +127,23 @@ export const defaultPersistRoster = async (operation, check) => {
     }
 };
 /** The roster a parent may view. Demo mode shows the sample family and no private network data beyond that sample. */
-export function directoryMethod(config, _raw, passwordResetConfigured = false) {
-    return async ({ client, respond }) => {
-        const current = config();
-        if (!isRosterParent(current, viewerOf(client, current.accessMode))) {
+export function directoryMethod(config, _raw, passwordResetConfigured = false, readModes) {
+    return async ({ client, respond, hasCurrentClientAuthority }) => {
+        const initial = config();
+        if (!isRosterParent(initial, viewerOf(client, initial.accessMode))) {
             respond(true, { error: PARENT_ONLY });
             return;
         }
+        const modes = !initial.demo && readModes ? await readModes()?.catch(() => null) ?? null : undefined;
+        const current = config();
+        if (initial.demo !== current.demo || hasCurrentClientAuthority?.() === false || !isRosterParent(current, viewerOf(client, current.accessMode))) {
+            respond(true, { error: PARENT_ONLY });
+            return;
+        }
+        const reminderModes = modes && Object.fromEntries(current.members.flatMap(({ id }) => Object.hasOwn(modes, id) ? [[id, modes[id]]] : []));
         respond(true, {
             demo: current.demo,
+            ...(reminderModes !== undefined ? { reminderModes } : {}),
             canResetProxyPassword: passwordResetConfigured && canResetProxyPassword(current, client),
             persistence: DIRECTORY_PERSISTENCE,
             delivery: DELIVERY_NOTE,
@@ -169,55 +180,14 @@ export function directoryPreviewMethod(config, raw, deps = {}) {
             }
         };
         const roster = rawRoster(raw());
-        if (body.op === "materialize") {
-            const preview = planMaterialize(roster.members, roster.calendars);
-            if (!preview.ok) {
-                respond(true, { ok: false, error: preview.error });
-                return;
-            }
-            if (!save) {
-                respond(true, {
-                    ok: true,
-                    changed: preview.changed,
-                    patch: preview.patch,
-                    note: preview.changed ? `${MATERIALIZE_INTRO} ${DIRECTORY_PERSISTENCE}` : "Every member and device already has an id. No changes to make.",
-                });
-                return;
-            }
-            if (!preview.changed) {
-                respond(true, {
-                    ok: true,
-                    saved: false,
-                    changed: false,
-                    patch: "",
-                    members: directoryMembers(current.members),
-                    note: "Every member and device already has an id. No changes to make.",
-                });
-                return;
-            }
-            const saved = await persist("materialize", (_members, latest) => assertWriteAuthority(latest));
-            if (!saved.ok) {
-                respond(true, { ok: false, error: saved.error });
-                return;
-            }
-            deps.onSaved?.(saved.members);
-            const updated = parseConfig({ ...(isRecord(raw()) ? raw() : {}), members: saved.members }).members;
-            respond(true, {
-                ok: true,
-                saved: saved.changed,
-                changed: saved.changed,
-                patch: saved.patch,
-                members: directoryMembers(updated),
-                note: saved.changed ? DIRECTORY_MIGRATED_NOTE : "Every member and device already has an id. No changes to make.",
-            });
-            return;
-        }
-        const edits = parseEdits(body.edits);
+        const migrate = body.op === "materialize";
+        const unchanged = migrate ? "Every member and device already has an id. No changes to make." : "No changes to make.";
+        const edits = migrate ? [] : parseEdits(body.edits);
         if (edits === undefined) {
             respond(false, undefined, errorShape(ErrorCodes.INVALID_REQUEST, "family.directory.preview edits must be a list of member updates"));
             return;
         }
-        const preview = planDirectoryEdit(roster.members, edits, roster.calendars);
+        const preview = migrate ? planMaterialize(roster.members, roster.calendars) : planDirectoryEdit(roster.members, edits, roster.calendars);
         if (!preview.ok) {
             respond(true, { ok: false, error: preview.error });
             return;
@@ -237,6 +207,8 @@ export function directoryPreviewMethod(config, raw, deps = {}) {
         }
         const check = (members, latest) => {
             assertWriteAuthority(latest);
+            if (migrate)
+                return;
             const plannedMembers = parseConfig({ members }).members;
             for (const profile of selected) {
                 const emails = (Array.isArray(profile.emails) ? profile.emails : [])
@@ -265,40 +237,25 @@ export function directoryPreviewMethod(config, raw, deps = {}) {
             respond(true, { ok: false, error: error instanceof Error ? error.message : "The roster edit could not be verified." });
             return;
         }
-        if (!save) {
+        if (!save || !preview.changed) {
+            const note = migrate ? `${MATERIALIZE_INTRO} ${DIRECTORY_PERSISTENCE}` : DIRECTORY_PERSISTENCE;
             respond(true, {
-                ok: true,
-                changed: preview.changed,
-                patch: preview.patch,
-                note: preview.changed ? DIRECTORY_PERSISTENCE : "No changes to make.",
+                ok: true, changed: preview.changed, patch: preview.patch, note: preview.changed ? note : unchanged,
+                ...(save ? { saved: false, members: directoryMembers(current.members) } : {}),
             });
             return;
         }
-        if (!preview.changed) {
-            respond(true, {
-                ok: true,
-                saved: false,
-                changed: false,
-                patch: "",
-                members: directoryMembers(current.members),
-                note: "No changes to make.",
-            });
-            return;
-        }
-        const saved = await persist(edits, check);
+        const saved = await persist(migrate ? "materialize" : edits, check);
         if (!saved.ok) {
-            respond(true, { ok: false, error: saved.error });
+            respond(true, saved);
             return;
         }
         deps.onSaved?.(saved.members);
-        const updated = parseConfig({ ...(isRecord(raw()) ? raw() : {}), members: saved.members }).members;
+        const updated = parseConfig({ members: saved.members }).members;
+        const note = migrate ? DIRECTORY_MIGRATED_NOTE : DIRECTORY_SAVED_NOTE;
         respond(true, {
-            ok: true,
-            saved: saved.changed,
-            changed: saved.changed,
-            patch: saved.patch,
-            members: directoryMembers(updated),
-            note: saved.changed ? DIRECTORY_SAVED_NOTE : "No changes to make.",
+            ok: true, saved: saved.changed, changed: saved.changed, patch: saved.patch,
+            members: directoryMembers(updated), note: saved.changed ? note : unchanged,
         });
     };
 }

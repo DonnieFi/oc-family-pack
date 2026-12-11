@@ -47,7 +47,7 @@ installer asks you to accept the plugin's capabilities first.
 ## Where does my family data go?
 
 On a live Gateway, gog runs on that host and reads and writes Google Calendar.
-The Control UI renders the week, and each page load reads the week again.
+The Control UI renders the week, and each page load requests the week. Calendar data can come from the cache until it expires or a change invalidates it.
 Demo mode (`demo: true`) does not read real calendars. It shows a sample week.
 
 The plugin also keeps a SQLite database on the Gateway host at
@@ -123,8 +123,8 @@ for one student. `audienceRules` picks the title. The first match wins, so the
 narrower rule goes first. A rule only keeps people who already own that
 calendar. Everyone else on the roster does not gain the event.
 
-The Chat with strip uses that person's own agent list, so it only shows agents
-they can already open.
+Family chat only offers the household agent. On a shared Gateway set `agentId` before upgrading. View invitations in OpenClaw’s sessions list.
+
 
 ## When do briefs and reminders go out?
 
@@ -147,16 +147,11 @@ during quiet hours waits, and goes out in the hour after they end. All-day
 events are not reminders. Each person gets a direct message, a mention in the summary
 channel, or nothing. Omitted means nothing, even when the person has a
 Discord id. On Discord, `set_reminder_mode`
-changes your own; changing someone else's needs a parent.
+changes your own delivery. A parent can change someone else’s. A stored chat choice takes priority over the People default across restarts. Use the same tool to set it to off.
 
 ## Do the family commands change config?
 
-No.
-
-`openclaw family setup` prints a config patch and never writes it.
-`openclaw family gog` never passes `--readonly`.
-`openclaw family access` changes nothing. It reports the sign-in mode, or
-prints the steps for one.
+Setup and LAN previews print patches. Saving a card in People writes the roster. The optional Windows install and confirmed Caddy password reset have separate effects described in [Household LAN](HOUSEHOLD-LAN.md). The gog sign-in flow can change calendar authorization.
 
 ## What can a kid ask?
 
@@ -176,17 +171,17 @@ Authelia.
 
 ## What is a family member?
 
-A member is the household's record of a person, in `plugins.entries.oc-family-pack.config.members`. Only `name` is required. `id` is the household person id: an explicit `id`, otherwise the login, otherwise a lower-case slug of the name. Write the id down with `openclaw family setup --materialize-ids` before renaming someone or changing their login. `role` is `parent`, `kid`, or `guest`, and defaults to guest. Optional fields are `profileId` (or `login`), `gatewayProfileId`, `aliases`, `email`, `phone`, `color`, `discordId`, `reminders` (`dm`, `channel`, or `off`), and `devices`. `displayName` is the older spelling of `name` and still loads.
+A member is the household's record of a person, in `plugins.entries.oc-family-pack.config.members`. Only `name` is required. `id` is the household person id: an explicit `id`, otherwise the login, otherwise a lower-case slug of the name. Write the id down with `openclaw family setup --materialize-ids` before renaming someone or changing their login. `role` is `parent`, `kid`, or `guest`, and defaults to guest. Public roster responses replace email-shaped member IDs with stable opaque IDs. Optional fields are `haUserId`, `speakerId`, `profileId` (or `login`), `gatewayProfileId`, `aliases`, `email`, `phone`, `color`, `discordId`, `reminders` (`dm`, `channel`, or `off`), and `devices`. `displayName` is the older spelling of `name` and still loads.
 
 `profileId` and `login` are the sign-in username, lower case, matched exactly to the trusted-proxy user. They are not the Gateway's internal profile id, and the login is never made up from the name. `gatewayProfileId` is that internal id, matched only when the host attests it on the connection. Someone with no login is not that person on the Family page unless a host-attested profile id matches; they still count in chat when their `discordId` matches. Setup's Members step stays To do until there is a parent. The chips on the Family page filter the week in the view. They do not add a person, and they are not identity. A kid sees their own classes because sign-in matches `profileId`. The fields and the steps are in [SETUP.md](SETUP.md).
 
 ## How does Family Pack integrate with OpenClaw Multiplayer?
 
-Version 0.3.0 deepens integration with OpenClaw Multiplayer in four ways:
+Family Pack uses OpenClaw Multiplayer in four ways:
 
 - **Profile linking in People:** Parents open a card in **People**, click **Choose OpenClaw profile** (or **Reload OpenClaw profiles** after a new sign-in), pick the person's native OpenClaw profile, and save it as `gatewayProfileId`. People suggests a unique email or display-name match without auto-linking.
 - **Online presence:** Linked People cards show a live green online dot backed by OpenClaw's viewer-scoped `system-presence`, failing closed when presence is denied.
-- **Native access presets:** `openclaw family access` previews and prints the native **Household Guest** and invite-only **`household-parent`** presets with account-aware DM isolation (`per-account-channel-peer`), host tool denials, and `sandbox.tools` policy.
+- **Native access presets.** `openclaw family access guest-preset` previews invite-only roles for a dedicated household agent. An administrator controls tool policy and assigns roles separately.
 - **Session-only reads:** Household members with `operator.sessions.write` can read Family week, Today, and delivery status without needing broad `operator.read` access.
 
 Creating or inviting a brand-new OpenClaw profile directly from inside People still waits on upstream OpenClaw enrollment hooks; invite or sign them in through OpenClaw first, then click **Reload OpenClaw profiles**.
@@ -222,9 +217,10 @@ Five lines, each Done or To do, then one next step.
 - **Location.** `lat` and `lon`. Weather is Canada only.
 - **Members.** At least one parent. In LAN mode, at least one parent needs a configured sign-in. Proxy logins must be in `allowUsers` with matching Gateway scopes. Other members can stay roster-only.
 - **Calendars.** `openclaw family gog`, then put calendar ids in config; every personal or school calendar needs an owner who is a parent or kid.
+- **Agent.** When the Gateway has several agents, choose the household one explicitly with `openclaw family setup --agent HOUSEHOLD_AGENT_ID`. Review and apply the printed patch.
 
-When all five are Done, no approval block is pending, and no id or LAN-mode warning remains, it prints "Everything is set up." A patch is not saved yet, so that run is not finished.
+When all required steps are Done, no approval block is pending, and no id or LAN-mode warning remains, it prints "Everything is set up." A patch is not saved yet, so that run is not finished.
 
 ### Can speaker recognition unlock a personal calendar?
 
-Only an authenticated Home Assistant user bound to the current Gateway conversation can receive member-specific voice reads. Set the unique HA user ID in People. A speaker label alone leaves the request at guest access, even immediately after a signed-in turn. Leave unmapped fields empty. The labels `unknown`, `unavailable` and `none` are reserved in both voice ID fields, regardless of case. Clear these placeholders before upgrading. Calendar writes retain their existing approval rules.
+Only an authenticated Home Assistant user bound to the current Gateway conversation can receive member-specific voice reads. Set the unique HA user ID in People. A speaker label alone leaves the request at guest access, even immediately after a signed-in turn. Leave unmapped fields empty. The labels `unknown`, `unavailable` and `none` are reserved in both voice ID fields, regardless of case. Clear these placeholders before upgrading. Voice cannot write calendars or read contacts.

@@ -1,8 +1,8 @@
-// People page: a view and a patch preview of the one roster. It does not write config.
+// People page: preview and save changes to the household roster.
 
 import type { ControlUiHost, ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
-import { DELIVERY_NOTE, DIRECTORY_METHOD, DIRECTORY_PREVIEW_METHOD, PROXY_PASSWORD_METHOD, DIRECTORY_PERSISTENCE, RESERVATION_NOTE } from "./directory-contract.ts";
-import type { DirectoryDevice, DirectoryMember } from "./directory.ts";
+import { validProxyPassword, changedFields, editFrom, DELIVERY_NOTE, DIRECTORY_METHOD, DIRECTORY_PREVIEW_METHOD, PROXY_PASSWORD_METHOD, DIRECTORY_PERSISTENCE, RESERVATION_NOTE } from "./directory-contract.ts";
+import type { DirectoryMember } from "./directory.ts";
 import { applyLobsterChoices, LOBSTER_LIMIT, LOBSTERS, lobsterArt } from "./lobsters.ts";
 
 type Child = Node | string | null | undefined | false;
@@ -79,8 +79,7 @@ function proxyPasswordForm(host: ControlUiHost, memberId: string, expectedLogin:
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (submit.disabled || document.location?.protocol !== "https:") return;
-    if (Array.from(input.value).length < 12 || new TextEncoder().encode(input.value).length > 72 ||
-        input.value !== input.value.trim() || /[\u0000-\u001f\u007f]/u.test(input.value)) {
+    if (!validProxyPassword(input.value)) {
       status.textContent = "Use at least 12 characters, at most 72 UTF-8 bytes, and no surrounding whitespace or control characters.";
       return;
     }
@@ -104,6 +103,7 @@ function proxyPasswordForm(host: ControlUiHost, memberId: string, expectedLogin:
 }
 
 type DirectoryResponse = {
+  reminderModes?: Record<string, string> | null;
   demo?: boolean;
   canResetProxyPassword?: boolean;
   persistence?: string;
@@ -123,50 +123,8 @@ type PreviewResponse = {
   error?: string;
 };
 
-function deviceDraft(device: DirectoryDevice): DirectoryDevice {
-  return {
-    id: device.id,
-    label: device.label,
-    ...(device.hostname !== undefined ? { hostname: device.hostname } : {}),
-    primaryMac: device.primaryMac,
-    aliasMacs: [...device.aliasMacs],
-    source: device.source,
-    ...(device.reservation !== undefined ? { reservation: { ...device.reservation } } : {}),
-    sharedWith: [...device.sharedWith],
-  };
-}
-
 function memberDraft(member: DirectoryMember): DirectoryMember {
-  return { ...member, devices: member.devices.map(deviceDraft) };
-}
-
-/** The edit the preview method applies. Devices are sent in full so a field change does not drop a MAC. */
-export function editFrom(member: DirectoryMember): Record<string, unknown> {
-  return {
-    id: member.id,
-    displayName: member.displayName,
-    login: member.login ?? null,
-    aliases: member.aliases ?? [],
-    lobsterPreferences: member.lobsterPreferences ?? [],
-    role: member.role,
-    color: member.color ?? null,
-    reminders: member.reminders,
-    email: member.email ?? null,
-    phone: member.phone ?? null,
-    discordId: member.discordId ?? null,
-    haUserId: member.haUserId ?? null,
-    speakerId: member.speakerId ?? null,
-    devices: member.devices.map((device) => ({
-      ...(device.id !== "" ? { id: device.id } : {}),
-      label: device.label,
-      ...(device.hostname !== undefined && device.hostname !== "" ? { hostname: device.hostname } : {}),
-      primaryMac: device.primaryMac,
-      ...(device.aliasMacs.length > 0 ? { aliasMacs: device.aliasMacs } : {}),
-      source: device.source,
-      ...(device.sharedWith.length > 0 ? { sharedWith: device.sharedWith } : {}),
-      ...(device.reservation !== undefined ? { reservation: device.reservation } : {}),
-    })),
-  };
+  return structuredClone(member);
 }
 
 const RESTRICTED = "Contact cards are for a parent. This sign-in can read the week, and it cannot see emails, phone numbers, Discord ids, or devices.";
@@ -232,20 +190,23 @@ export function mountPeoplePage(container: HTMLElement, initial: ControlUiViewCo
           show(h("p", { class: "ocfp-people-note" }, body.error));
           return;
         }
-        const members = Array.isArray(body?.members) ? body.members.map(memberDraft) : [];
-        render(members, body?.persistence ?? DIRECTORY_PERSISTENCE, body?.delivery ?? DELIVERY_NOTE, body?.reservation ?? RESERVATION_NOTE, body?.demo === true, body?.canResetProxyPassword === true && host.connection.canAdmin);
+        render(body ?? {});
       },
       () => {
         if (!disposed) show(h("p", { class: "ocfp-people-note" }, "People didn't load."));
       },
     );
   };
-  const render = (members: DirectoryMember[], persistence: string, delivery: string, reservation: string, demo: boolean, canReset: boolean) => {
+  const render = (response: DirectoryResponse) => {
+    const { persistence = DIRECTORY_PERSISTENCE, delivery = DELIVERY_NOTE, reservation = RESERVATION_NOTE,
+      demo = false, reminderModes: modes } = response;
+    const members = Array.isArray(response.members) ? response.members.map(memberDraft) : [];
+    const canReset = response.canResetProxyPassword === true && host.connection.canAdmin;
     let selected = 0;
     let profileOpen = false;
     let saving = false;
     let onlineProfiles = new Set<string>();
-    const savedLogins = new Map(members.map((member) => [member.id, member.login]));
+    const originals = new Map(members.map((member) => [member.id, memberDraft(member)]));
     const edited = new Set<number>();
     const newMembers = new Set<string>();
     const linkEdits = new Map<string, string | null>();
@@ -253,12 +214,14 @@ export function mountPeoplePage(container: HTMLElement, initial: ControlUiViewCo
       const link = linkEdits.has(member.id) ? linkEdits.get(member.id) : member.gatewayProfileId;
       return Boolean(link && onlineProfiles.has(link));
     };
-    const editWithLink = (member: DirectoryMember) => {
-      const edit = editFrom(member);
-      if (newMembers.has(member.id)) edit.create = true;
-      if (linkEdits.has(member.id)) edit.gatewayProfileId = linkEdits.get(member.id);
-      return edit;
-    };
+    const pendingEdits = () => (edited.size ? [...edited] : [selected]).flatMap((index) => {
+      const member = members[index];
+      if (!member) return [];
+      const original = originals.get(member.id);
+      const link = linkEdits.get(member.id);
+      if (original) return [changedFields(original, member, link)];
+      return [{ ...editFrom(member), create: true, ...(link ? { gatewayProfileId: link } : {}) }];
+    });
     const list = h("div", { class: "ocfp-people-list", role: "list" });
     const form = h("div", { class: "ocfp-people-form" });
     const result = h("pre", { class: "ocfp-patch", "aria-label": "Config patch" });
@@ -346,8 +309,19 @@ export function mountPeoplePage(container: HTMLElement, initial: ControlUiViewCo
         h(
           "p",
           { class: "ocfp-people-note" },
-          "Login must match the name your proxy sends in X-Forwarded-User. A changed Discord id needs `users.linkChannelIdentity`. Role here is the plugin roster role; the Gateway role is set with `openclaw family access lan` and `users.setRole`.",
+          "Login must match the name your proxy sends in X-Forwarded-User. A changed Discord id needs `users.linkChannelIdentity`. Role here is the plugin roster role; manage session access separately in OpenClaw.",
         ),
+      );
+      const optionalField = (label: string, key: "color" | "login" | "email" | "phone" | "discordId" | "haUserId" | "speakerId") =>
+        field(label, member[key] ?? "", value => {
+          const text = value.trim();
+          if (text) member[key] = text;
+          else delete member[key];
+          edited.add(selected);
+        });
+      const group = (title: string, ...children: Child[]) => h("section", { class: "ocfp-people-group" }, h("h3", {}, title), ...children);
+      const note = (text: string) => h("p", { class: "ocfp-people-note" }, text);
+      const identity = group("Identity & role",
         field("Name", member.displayName, (value) => {
           member.displayName = value;
           edited.add(selected);
@@ -362,57 +336,25 @@ export function mountPeoplePage(container: HTMLElement, initial: ControlUiViewCo
           member.role = value as DirectoryMember["role"];
           edited.add(selected);
         }),
-        field("Color", member.color ?? "", (value) => {
-          if (value === "") delete member.color;
-          else member.color = value;
-          edited.add(selected);
-        }),
+        optionalField("Color", "color"),
+      );
+      const contact = group("Contact card", note(delivery), optionalField("Email", "email"), optionalField("Phone", "phone"));
+      const mode = modes && Object.hasOwn(modes, member.id) ? modes[member.id] : undefined;
+      const signIn = group("Sign-in & linked accounts",
         selectField("Reminders", member.reminders, ["dm", "channel", "off"], (value) => {
           member.reminders = value as DirectoryMember["reminders"];
           edited.add(selected);
         }),
-        field("Login", member.login ?? "", (value) => {
-          if (value === "") delete member.login;
-          else member.login = value;
-          edited.add(selected);
-        }),
-        field("Email", member.email ?? "", (value) => {
-          if (value === "") delete member.email;
-          else member.email = value;
-          edited.add(selected);
-        }),
-        field("Phone", member.phone ?? "", (value) => {
-          if (value === "") delete member.phone;
-          else member.phone = value;
-          edited.add(selected);
-        }),
-        field("Discord id", member.discordId ?? "", (value) => {
-          if (value === "") delete member.discordId;
-          else member.discordId = value;
-          edited.add(selected);
-        }),
-        field("Home Assistant user id", member.haUserId ?? "", (value) => {
-          const trimmed = value.trim();
-          if (trimmed === "") delete member.haUserId;
-          else member.haUserId = trimmed;
-          edited.add(selected);
-        }),
-        field("Voice speaker id", member.speakerId ?? "", (value) => {
-          const trimmed = value.trim();
-          if (trimmed === "") delete member.speakerId;
-          else member.speakerId = trimmed;
-          edited.add(selected);
-        }),
+        note(modes === null ? "Chat preferences are unavailable. Reminders shows the roster default."
+          : mode ? `Active reminder mode is ${mode}. A chat preference overrides this default. Use set_reminder_mode in chat to change it.`
+          : "Reminders sets the default unless overridden in chat."),
+        optionalField("Login", "login"), optionalField("Discord id", "discordId"),
+        note("Changing your login also requires updating the proxy allowlist. Link Discord with users.linkChannelIdentity."),
+        optionalField("Home Assistant user id", "haUserId"), optionalField("Voice speaker id", "speakerId"),
+        note("Only a signed-in Home Assistant account can identify a voice caller. Speaker labels grant no access."),
+        chooseProfile, profilePicker, profileStatus,
       );
-      const identity = h("section", { class: "ocfp-people-group" }, h("h3", {}, "Identity & role"));
-      const signIn = h("section", { class: "ocfp-people-group" }, h("h3", {}, "Sign-in & linked accounts"), h("p", { class: "ocfp-people-note" }, "Changing your login also requires updating the proxy allowlist. Link Discord with users.linkChannelIdentity. Home Assistant user id and voice speaker id are optional and only match schedule reads on voice turns."));
-      const contact = h("section", { class: "ocfp-people-group" }, h("h3", {}, "Contact card"), h("p", { class: "ocfp-people-note" }, delivery));
-      for (const label of [...form.querySelectorAll<HTMLLabelElement>("label.ocfp-field")]) {
-        const key = label.querySelector("input, select")?.getAttribute("aria-label");
-        (key === "Email" || key === "Phone" ? contact : key === "Login" || key === "Discord id" || key === "Home Assistant user id" || key === "Voice speaker id" || key === "Reminders" ? signIn : identity).append(label);
-      }
-      signIn.append(chooseProfile, profilePicker, profileStatus);
-      const savedLogin = savedLogins.get(member.id);
+      const savedLogin = originals.get(member.id)?.login;
       if (!demo && canReset && savedLogin && !newMembers.has(member.id) && document.location?.protocol === "https:") {
         signIn.append(proxyPasswordForm(host, member.id, savedLogin));
       }
@@ -585,106 +527,54 @@ export function mountPeoplePage(container: HTMLElement, initial: ControlUiViewCo
     const save = h("button", { type: "button", class: "ocfp-btn ocfp-btn-today", ...(demo ? { disabled: true } : {}) }, "Save changes") as HTMLButtonElement;
     const preview = h("button", { type: "button" }, "Preview patch") as HTMLButtonElement;
     const migrate = h("button", { type: "button" }, "Preview id migration") as HTMLButtonElement;
-    const setSaving = (busy: boolean) => {
-      saving = busy;
-      for (const control of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLFieldSetElement>("input, select, button, fieldset")) {
-        if (busy) {
-          control.setAttribute("disabled", "");
-        } else if (control.hasAttribute("data-lobster")) {
-          const member = members[selected];
-          const savedSet = new Set(member?.lobsterPreferences ?? []);
-          const isFull = (member?.lobsterPreferences ?? []).length >= LOBSTER_LIMIT;
-          const id = control.getAttribute("data-lobster") ?? "";
-          if (isFull && !savedSet.has(id)) control.setAttribute("disabled", "");
-          else control.removeAttribute("disabled");
-        } else {
-          control.removeAttribute("disabled");
+    const submit = async (op: "edit" | "materialize", persist = false) => {
+      if (saving || (persist && demo)) return;
+      const edits = op === "edit" ? pendingEdits() : undefined;
+      if (edits?.length === 0) return;
+      const controls = [back, save, preview, migrate, ...form.querySelectorAll("input, select, button, fieldset")]
+        .filter(control => !control.hasAttribute("disabled"));
+      saving = true;
+      for (const control of controls) control.setAttribute("disabled", "");
+      result.textContent = edits
+        ? `${persist ? "Saving" : "Checking"} ${edits.length} ${edits.length === 1 ? "card" : "cards"}…`
+        : "Checking ids…";
+      try {
+        const body = await host.request<PreviewResponse>(DIRECTORY_PREVIEW_METHOD, {
+          op, ...(edits ? { edits } : {}), ...(persist ? { save: true } : {}),
+        });
+        if (disposed) return;
+        if (!body?.ok) {
+          result.textContent = body?.error ?? "That change was not accepted.";
+          return;
         }
+        if (!persist) {
+          result.textContent = [body.note ?? persistence, body.changed ? body.patch : ""].filter(Boolean).join("\n\n");
+          return;
+        }
+        if (!Array.isArray(body.members)) throw new Error("Missing saved roster");
+        const selectedId = members[selected]?.id;
+        members.splice(0, members.length, ...body.members.map(memberDraft));
+        selected = Math.max(0, members.findIndex(member => member.id === selectedId));
+        originals.clear();
+        for (const member of members) originals.set(member.id, memberDraft(member));
+        edited.clear();
+        linkEdits.clear();
+        newMembers.clear();
+        saving = false;
+        paintList();
+        paintForm();
+        syncView();
+        result.textContent = body.note ?? "Saved roster changes to the Gateway config.";
+      } catch {
+        if (!disposed) result.textContent = persist ? "The changes could not be saved." : "The patch could not be checked.";
+      } finally {
+        saving = false;
+        for (const control of controls) control.removeAttribute("disabled");
       }
-      for (const button of [back as HTMLButtonElement, preview, migrate]) {
-        if (busy) button.setAttribute("disabled", "");
-        else button.removeAttribute("disabled");
-      }
-      if (busy || demo) save.setAttribute("disabled", "");
-      else save.removeAttribute("disabled");
     };
-    save.addEventListener("click", () => {
-      if (saving || demo) return;
-      const targets = edited.size > 0 ? [...edited] : [selected];
-      const edits = targets.flatMap((index) => {
-        const member = members[index];
-        return member === undefined ? [] : [editWithLink(member)];
-      });
-      if (edits.length === 0) return;
-      setSaving(true);
-      result.textContent = `Saving ${edits.length} ${edits.length === 1 ? "card" : "cards"}…`;
-      void host.request<PreviewResponse>(DIRECTORY_PREVIEW_METHOD, { op: "edit", edits, save: true }).then(
-        (body) => {
-          if (disposed) return;
-          setSaving(false);
-          if (body?.ok === false) {
-            result.textContent = body.error ?? "That change was not accepted.";
-            return;
-          }
-          if (Array.isArray(body?.members)) {
-            members.splice(0, members.length, ...body.members.map(memberDraft));
-            savedLogins.clear();
-            for (const member of members) savedLogins.set(member.id, member.login);
-            edited.clear();
-            linkEdits.clear();
-            newMembers.clear();
-            paintList();
-            paintForm();
-            syncView();
-          }
-          result.textContent = body?.note ?? "Saved roster changes to the Gateway config.";
-        },
-        () => {
-          if (disposed) return;
-          setSaving(false);
-          result.textContent = "The changes could not be saved.";
-        },
-      );
-    });
-    preview.addEventListener("click", () => {
-      const targets = edited.size > 0 ? [...edited] : [selected];
-      const edits = targets.flatMap((index) => {
-        const member = members[index];
-        return member === undefined ? [] : [editWithLink(member)];
-      });
-      if (edits.length === 0) return;
-      result.textContent = `Checking ${edits.length} ${edits.length === 1 ? "card" : "cards"}…`;
-      void host.request<PreviewResponse>(DIRECTORY_PREVIEW_METHOD, { op: "edit", edits }).then(
-        (body) => {
-          if (disposed) return;
-          if (body?.ok === false) {
-            result.textContent = body.error ?? "That change was not accepted.";
-            return;
-          }
-          result.textContent = [body?.note ?? persistence, body?.changed ? (body.patch ?? "") : ""].filter((line) => line !== "").join("\n\n");
-        },
-        () => {
-          if (!disposed) result.textContent = "The patch could not be checked.";
-        },
-      );
-    });
-
-    migrate.addEventListener("click", () => {
-      result.textContent = "Checking ids…";
-      void host.request<PreviewResponse>(DIRECTORY_PREVIEW_METHOD, { op: "materialize" }).then(
-        (body) => {
-          if (disposed) return;
-          if (body?.ok === false) {
-            result.textContent = body.error ?? "The migration was not accepted.";
-            return;
-          }
-          result.textContent = [body?.note ?? persistence, body?.changed ? (body.patch ?? "") : ""].filter((line) => line !== "").join("\n\n");
-        },
-        () => {
-          if (!disposed) result.textContent = "The migration could not be checked.";
-        },
-      );
-    });
+    save.addEventListener("click", () => void submit("edit", true));
+    preview.addEventListener("click", () => void submit("edit"));
+    migrate.addEventListener("click", () => void submit("materialize"));
     paintList();
     paintForm();
     if (!demo && host.connection.connected && members.some((member) => Boolean(member.gatewayProfileId))) {
