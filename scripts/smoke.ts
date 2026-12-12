@@ -1334,8 +1334,8 @@ async function householdSignIn(env: NodeJS.ProcessEnv, configPath: string, port:
     note(`a proxied session with user header ${JSON.stringify(user)} is refused at connect: ${frames[0].error?.details?.code ?? frames[0].error?.message}`, step);
   }
 
-  // A device token paired before switching to LAN mode has a stale shared-auth
-  // generation and is refused at connect with AUTH_DEVICE_TOKEN_MISMATCH.
+  // Switching to LAN mode invalidates the old shared-auth generation.
+  // The pinned host reports a mismatch, newer hosts distinguish stale tokens.
   const stalePairedLan = await session(
     port,
     "solo-paired device token in LAN mode",
@@ -1352,10 +1352,16 @@ async function householdSignIn(env: NodeJS.ProcessEnv, configPath: string, port:
     }),
     [week],
   );
-  if (stalePairedLan[0]?.ok !== false || stalePairedLan[0]?.error?.details?.code !== "AUTH_DEVICE_TOKEN_MISMATCH") {
-    fail(step, `a solo-paired device token should be refused in LAN mode with AUTH_DEVICE_TOKEN_MISMATCH: ${JSON.stringify(stalePairedLan)}`);
+  const staleRefusal = stalePairedLan[0]?.error?.details?.code;
+  if (
+    stalePairedLan.length !== 1 ||
+    stalePairedLan[0]?.method !== "connect" ||
+    stalePairedLan[0].ok !== false ||
+    (staleRefusal !== "AUTH_DEVICE_TOKEN_MISMATCH" && staleRefusal !== "AUTH_DEVICE_TOKEN_STALE")
+  ) {
+    fail(step, `a solo-paired device token should be refused at connect in LAN mode with AUTH_DEVICE_TOKEN_MISMATCH or AUTH_DEVICE_TOKEN_STALE: ${JSON.stringify(stalePairedLan)}`);
   }
-  note("a solo-paired device token is refused in LAN mode (AUTH_DEVICE_TOKEN_MISMATCH)", step);
+  note(`a solo-paired device token is refused in LAN mode (${staleRefusal})`, step);
 
   // With gateway.roles configured, even a freshly paired LAN device token with
   // no X-Forwarded-User header is refused at connect with AUTH_VERIFIED_USER_REQUIRED.

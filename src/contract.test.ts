@@ -51,6 +51,10 @@ test("the contract registers the read queries and the roster query, and the week
 
 test("queries are operator.read session actions, the page write is operator.write, the agent tools are the schedule, garbage day and the four calendar writes with their first-running approval hook, the week is an operator.read Gateway method, the directory is operator.write, and there is no command adapter", () => {
   const actions: { id: string; requiredScopes: string[] }[] = [];
+  // The pinned SDK calls the top-level hook and newer SDKs use session.controls.
+  function registerSessionAction(action: { id: string; requiredScopes: string[] }) {
+    actions.push({ id: action.id, requiredScopes: [...action.requiredScopes] });
+  }
   const tools: { name: string; optional?: boolean }[] = [];
   const methods: { method: string; scope?: string }[] = [];
   const widgets: { surface: string; id: string; label: string; requiredScopes?: readonly string[] }[] = [];
@@ -62,9 +66,7 @@ test("queries are operator.read session actions, the page write is operator.writ
     id: contract.pluginId,
     pluginConfig: { demo: true, timezone: "UTC" },
     registerService() {},
-    registerSessionAction(action: { id: string; requiredScopes: string[] }) {
-      actions.push({ id: action.id, requiredScopes: [...action.requiredScopes] });
-    },
+    registerSessionAction,
     registerCommand() {
       commands += 1;
     },
@@ -79,6 +81,7 @@ test("queries are operator.read session actions, the page write is operator.writ
     },
     session: {
       controls: {
+        registerSessionAction,
         registerControlUiDescriptor(descriptor: { surface: string; id: string; label: string; requiredScopes?: readonly string[] }) {
           widgets.push(descriptor);
         },

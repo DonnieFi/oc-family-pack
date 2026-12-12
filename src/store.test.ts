@@ -412,6 +412,7 @@ test("the family-store service opens the database, and discovery does not regist
   };
   const plugin = loaded.default;
   const discovery: { id: string }[] = [];
+  const controls = { registerSessionAction() {}, registerControlUiDescriptor() {} };
   plugin.register({
     id: "oc-family-pack",
     registrationMode: "discovery",
@@ -419,12 +420,12 @@ test("the family-store service opens the database, and discovery does not regist
     registerService(service: { id: string }) {
       discovery.push(service);
     },
-    registerSessionAction() {},
+    registerSessionAction: controls.registerSessionAction,
     registerTool() {},
     on() {},
     registerGatewayMethod() {},
     registerCli() {},
-    session: { controls: { registerControlUiDescriptor() {} } },
+    session: { controls },
   });
   // The SDK registers its own event relay whenever the contract declares events; the family-store and calendar-watch services stay out of discovery.
   assert.deepEqual(discovery.map((service) => service.id), ["oc-family-pack:feature-events"]);
@@ -442,12 +443,12 @@ test("the family-store service opens the database, and discovery does not regist
     registerService(service: (typeof services)[number]) {
       services.push(service);
     },
-    registerSessionAction() {},
+    registerSessionAction: controls.registerSessionAction,
     registerTool() {},
     on() {},
     registerGatewayMethod() {},
     registerCli() {},
-    session: { controls: { registerControlUiDescriptor() {} } },
+    session: { controls },
   });
   assert.deepEqual(services.map((entry) => entry.id).sort(), ["calendar-watch", "family-reminders", "family-store", "oc-family-pack:feature-events"]);
   const service = services.find((entry) => entry.id === "family-store");
