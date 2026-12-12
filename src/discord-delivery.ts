@@ -1,5 +1,6 @@
 import type { DurableMessageBatchSendResult, MessageReceipt, sendDurableMessageBatch } from "openclaw/plugin-sdk/channel-outbound";
-import type { MemberConfig } from "./types.ts";
+import type { Deliver } from "./delivery.ts";
+import type { Config, MemberConfig } from "./types.ts";
 
 type Send = typeof sendDurableMessageBatch;
 type HostConfig = Parameters<Send>[0]["cfg"];
@@ -187,4 +188,12 @@ export async function deliver(send: Send, cfg: HostConfig, directory: DeliveryDi
       completionRetention: KEY_RETENTION,
     }),
   );
+}
+
+/** Services outlive roster saves. Read the current bindings at dispatch. */
+export function bindDelivery(send: Send, cfg: HostConfig, config: Config, agentId: string): Deliver {
+  return (target, messages, key) => deliver(send, cfg, {
+    members: config.members, channels: config.channels ?? {}, agentId,
+    ...(config.discordAccount ? { account: config.discordAccount } : {}),
+  }, target, messages, key);
 }

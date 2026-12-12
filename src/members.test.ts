@@ -225,3 +225,18 @@ test("setup warns, in ux's words, about a member bots can't reach, and says noth
   assert.ok(text.includes(NO_CHANNEL("Sam")), text);
   assert.equal(/Control UI login|profileId/i.test(text), false, text);
 });
+
+test("legacy email IDs stay internal while public roster IDs round-trip", async () => {
+  const login = "alex@example.invalid";
+  const config = parseConfig({ members: [{ name: "Alex", login, role: "kid" }],
+    calendars: [{ id: "demo", label: "Personal", kind: "personal", owners: [login] }] });
+  const roster = familyHandlers(config)["family.members"]();
+  const id = roster.members[0]!.memberId;
+  assert.match(id, /^member-[a-f0-9]{32}$/);
+  const { resolveMemberReference } = await import("./person.ts");
+  assert.deepEqual(resolveMemberReference(config.members, id), { member: config.members[0] });
+  const week = await familyWeek(config)({}, { kind: "person", username: undefined });
+  assert.equal(JSON.stringify([roster, week]).includes(login), false);
+  assert.deepEqual(config.calendars[0]?.owners, [login]);
+  assert.throws(() => parseConfig({ members: [{ name: "Alex", login }, { name: "Sam", id }] }), /public roster ID/);
+});

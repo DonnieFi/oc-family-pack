@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
 import type { GatewayRequestHandlerOptions } from "openclaw/plugin-sdk/gateway-runtime";
 import type { Config } from "./types.ts";
-import { validProxyPassword } from "./caddy-password.ts";
+import { validProxyPassword } from "./directory-contract.ts";
 import { memberForViewer } from "./visibility.ts";
 import { viewerOf } from "./week-method.ts";
 

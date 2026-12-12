@@ -9,7 +9,7 @@ import { buildToday } from "./today.ts";
 import type { Config, GarbageOutput, MembersPayload, ScheduleInput, ScheduleOutput, TodayPayload, WeatherState, WeekPayload } from "./types.ts";
 import type { Viewer } from "./visibility.ts";
 import { readEcWeather } from "./weather-ec.ts";
-import { resolveRoster } from "./week.ts";
+import { resolveRoster } from "./person.ts";
 
 export type FamilyHandlerDeps = {
   /** Clock for the week. Defaults to the time of the call. */

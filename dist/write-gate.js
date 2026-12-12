@@ -17,6 +17,8 @@ export const READ_ONLY = "I can only read the calendars right now, so I didn't c
  * isn't sent for approval again; steps 0-2 always run.
  */
 export function gateWrite(input) {
+    if (input.requester.from === "voice")
+        return { decision: "refused", message: READ_ONLY };
     if (input.requester.from === "page" && !pageIsParent(input.requester))
         return { decision: "refused", message: VIEW_ONLY };
     if (input.writes === "off")

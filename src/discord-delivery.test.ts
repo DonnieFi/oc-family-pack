@@ -164,3 +164,17 @@ test("a configured household agentId rides the outbound session", async () => {
   assert.equal(outcome.status, "sent");
   assert.deepEqual((calls[0] as { session?: unknown }).session, { agentId: "household" });
 });
+
+test("a running sender follows roster account replacement and removal", async () => {
+  const { parseConfig } = await import("./config.ts");
+  const { bindDelivery } = await import("./discord-delivery.ts");
+  const { send, calls } = fakeSend({ status: "sent", results: [], receipt: receipt(["1"]) });
+  const config = parseConfig({ members: [{ name: "Alex", discordId: "111111111111111111" }] });
+  const dispatch = bindDelivery(send, CFG, config, "main");
+  config.members = [{ ...config.members[0]!, discordId: "222222222222222222" }];
+  await dispatch({ member: "alex" }, BRIEF, KEY);
+  assert.equal((calls[0] as { to: string }).to, "user:222222222222222222");
+  config.members = [];
+  assert.equal((await dispatch({ member: "alex" }, BRIEF, KEY)).status, "failed");
+  assert.equal(calls.length, 1);
+});

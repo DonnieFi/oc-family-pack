@@ -7,7 +7,8 @@ import { dedupEvents, memoryOf } from "./identity.js";
 import { eventParticipants, extraParticipantIds } from "./participants.js";
 import { mergeGroup } from "./merge.js";
 import { memberForViewer, visibleCalendarIds } from "./visibility.js";
-import { groupByDay, resolveMembers, resolveWeek } from "./week.js";
+import { publicMemberId, resolveMembers } from "./person.js";
+import { groupByDay, resolveWeek } from "./week.js";
 /** The host's bounded-JSON limits for feature results (openclaw `host-hook-json`). Depth, key count, and string length are fixed by the schema. */
 const HOST_MAX_NODES = 4096;
 const HOST_MAX_BYTES = 262_144;
@@ -63,10 +64,10 @@ function readCalendar(config, shown, activeCalendars, week) {
 function pageViewer(members, viewer) {
     const member = memberForViewer({ members }, viewer);
     const role = viewer.kind === "owner" || member?.role === "parent" ? "parent" : member?.role === "kid" ? "kid" : "guest";
-    return member ? { role, memberId: member.id } : { role };
+    return member ? { role, memberId: publicMemberId(member.id) } : { role };
 }
 function calendarRef({ key, label, kind, owners }) {
-    return { key, label, kind, ownerIds: owners };
+    return { key, label, kind, ownerIds: owners.map(publicMemberId) };
 }
 export async function buildWeekPayload(config, requestedStart, now, readWeather, viewer, access = { canEdit: false, grantReadOnly: false }, identity, householdAgentId) {
     let week;
@@ -117,11 +118,11 @@ export async function buildWeekPayload(config, requestedStart, now, readWeather,
         return {
             ...event,
             fpId: group.fpId,
-            ...(participantIds.length > 0 ? { participantIds } : {}),
-            ...(audienceIds !== undefined ? { audienceIds } : {}),
+            ...(participantIds.length > 0 ? { participantIds: participantIds.map(publicMemberId) } : {}),
+            ...(audienceIds !== undefined ? { audienceIds: audienceIds.map(publicMemberId) } : {}),
         };
     };
-    const keep = (event) => kid === undefined || event.audienceIds === undefined || event.audienceIds.includes(kid.id);
+    const keep = (event) => kid === undefined || event.audienceIds === undefined || event.audienceIds.includes(publicMemberId(kid.id));
     const calendar = read.status === "ok" && merged
         ? { ...read, data: merged.groups.map(project).filter(keep) }
         : namedHidden.length > 0 && merged

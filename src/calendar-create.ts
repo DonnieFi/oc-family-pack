@@ -101,7 +101,7 @@ export type CalendarTool = {
 };
 
 /** A key fact from the call that both sides read: the session key and who sent it. */
-export type KeyFacts = CallFacts & { sessionKey?: string | undefined };
+export type KeyFacts = CallFacts;
 
 /**
  * Only the requester the host sets on an agent run. On HTTP /tools/invoke and WS tools.invoke

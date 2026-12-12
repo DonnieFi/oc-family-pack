@@ -1,3 +1,4 @@
+import { requesterFromFacts } from "./requester.js";
 import { Type } from "typebox";
 import { DEMO_MEMBERS } from "./demo.js";
 import { resolveMemberReference } from "./person.js";
@@ -14,7 +15,7 @@ const NEED_ID = "Say which person, by their id or name.";
  * visibility, not an authorization grant.
  */
 export function contactAuthority(facts) {
-    return facts.senderIsOwner === true;
+    return facts.senderIsOwner === true && requesterFromFacts([], { channel: facts.messageChannel, sessionKey: facts.sessionKey }).from !== "voice";
 }
 function roster(config) {
     return config.demo ? DEMO_MEMBERS : config.members;

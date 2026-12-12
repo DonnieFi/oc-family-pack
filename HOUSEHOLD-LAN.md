@@ -44,7 +44,7 @@ Save the printed Caddyfile. Replace `LAN_ADDRESS` with this machine's address on
 caddy reload --config ./Caddyfile
 ```
 
-On Windows, install Caddy separately using its [official installation guide](https://caddyserver.com/docs/install). Family Pack prints this configuration but does not install Caddy, create a Windows service, or open a firewall port. `caddy reload` requires a running Caddy instance; for an initial foreground test in PowerShell, use `caddy run --config .\Caddyfile`, then run reload from another terminal if needed. A foreground process is not a persistent service.
+On Windows, use the optional installation step above or the [official installation guide](https://caddyserver.com/docs/install). Family Pack does not create a Windows service or open a firewall port. `caddy reload` requires a running Caddy instance; for an initial foreground test in PowerShell, use `caddy run --config .\Caddyfile`, then run reload from another terminal if needed. A foreground process is not a persistent service.
 
 Anything else running on this machine can sign in as any family member. Run only the proxy and the Gateway here.
 

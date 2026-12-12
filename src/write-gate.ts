@@ -36,6 +36,7 @@ export function gateWrite(input: {
   destination?: Pick<CalendarConfig, "kind" | "owners">;
   table?: TableDecision;
 }): GateDecision {
+  if (input.requester.from === "voice") return { decision: "refused", message: READ_ONLY };
   if (input.requester.from === "page" && !pageIsParent(input.requester)) return { decision: "refused", message: VIEW_ONLY };
   if (input.writes === "off") return { decision: "refused", message: WRITES_OFF };
   if (input.grant === "read-only") return { decision: "refused", message: READ_ONLY };

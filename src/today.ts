@@ -11,6 +11,7 @@ import { eventParticipants, extraParticipantIds } from "./participants.ts";
 import { readEvents, type ScheduleCaller } from "./schedule.ts";
 import type { CalendarKind, Config, FamilyEvent, TodayPayload } from "./types.ts";
 import { memberForViewer, visibleCalendarIds } from "./visibility.ts";
+import { publicMemberId } from "./person.ts";
 import { localDate, resolveWeek } from "./week.ts";
 
 const HOUR_MS = 3_600_000;
@@ -130,8 +131,8 @@ export async function buildToday(config: Config, caller: ScheduleCaller, now: nu
       allDay: event.allDay,
       ...(event.location === undefined ? {} : { location: event.location }),
       calendarKey: publicCopies.length === 0 ? "" : event.calendarKey,
-      ownerIds: ownerIdsForGroup,
-      ...(participantIds.length > 0 ? { participantIds } : {}),
+      ownerIds: ownerIdsForGroup.map(publicMemberId),
+      ...(participantIds.length > 0 ? { participantIds: participantIds.map(publicMemberId) } : {}),
     });
   }
   exceptions.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : a.title.localeCompare(b.title)));

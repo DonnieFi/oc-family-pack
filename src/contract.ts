@@ -318,7 +318,7 @@ export const ScheduleInputSchema = Type.Object(
       Type.String({
         minLength: 1,
         maxLength: LABEL_MAX,
-        description: 'Calendars this person owns, shared calendars, and appointments that name them. A roster member id, login, display name, alias, or "me" on Discord.',
+        description: 'Calendars this person owns, shared calendars, and appointments that name them. A roster member id, login, display name, alias, or "me" on Discord or a verified Home Assistant voice session.',
       }),
     ),
     query: Type.Optional(

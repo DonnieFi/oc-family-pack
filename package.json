@@ -1,6 +1,6 @@
 {
   "name": "oc-family-pack",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "A calm family week in the Control UI: shared calendars, today's highlights, weather, briefs, and chat with your agents.",
   "license": "MIT",
   "repository": {
@@ -38,7 +38,7 @@
     "SECURITY.md"
   ],
   "peerDependencies": {
-    "openclaw": ">=2026.11.3 <2026.12"
+    "openclaw": ">=2026.11.3"
   },
   "peerDependenciesMeta": {
     "openclaw": {
@@ -53,6 +53,7 @@
     "@types/node": "24.19.0",
     "esbuild": "0.28.2",
     "openclaw": "2026.11.3",
+    "semver": "7.8.5",
     "typescript": "7.0.2"
   },
   "engines": {

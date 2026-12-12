@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { validCaddyPassword } from "./directory-contract.js";
+import childProcess from "node:child_process";
 import { constants } from "node:fs";
 import { request } from "node:http";
 import { access, lstat, mkdir, open, realpath, rename, rmdir, unlink } from "node:fs/promises";
@@ -33,7 +34,7 @@ export function parseCaddyResetOptions(v) {
 function command(file, args, stdin) {
     return new Promise((done, fail) => {
         const { HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_RUNTIME_DIR } = process.env;
-        const child = spawn(file, args, {
+        const child = childProcess.spawn(file, args, {
             env: { PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_RUNTIME_DIR },
             stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "ignore"],
             timeout: 9_000, killSignal: "SIGKILL", windowsHide: true,
@@ -231,12 +232,6 @@ function matchText(text, login, account) {
         offset += line.length + 1;
     }
     return matches.length === 1 ? matches[0] : undefined;
-}
-export function validProxyPassword(value) {
-    return Array.from(value).length >= 12 && Buffer.byteLength(value, "utf8") <= 72 && !/[\u0000-\u001f\u007f]/u.test(value);
-}
-export function validCaddyPassword(value) {
-    return validProxyPassword(value) && value === value.trim();
 }
 export async function probeCaddyReset(options, logins) {
     let config;

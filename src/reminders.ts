@@ -1,7 +1,8 @@
+import { deliveryRow, pollDelivery, type Deliver } from "./delivery.ts";
 import { Type } from "typebox";
 import { narrowedAudience } from "./audience.ts";
 import { DEMO_CALENDARS, DEMO_MEMBERS } from "./demo.ts";
-import { type DeliveryOutcome, type DeliveryTarget, type DiscordMessage } from "./discord-delivery.ts";
+import type { DeliveryOutcome } from "./discord-delivery.ts";
 import { dedupEvents, memoryOf } from "./identity.ts";
 import { extraParticipantIds } from "./participants.ts";
 import { mergeGroup } from "./merge.ts";
@@ -10,11 +11,10 @@ import { dueReminders, reminderAlert, reminderKey, reminderMessage, type QuietHo
 import { requesterFromFacts, type CallFacts, type Requester } from "./requester.ts";
 import { resolveMemberReference } from "./person.ts";
 import { readEvents, type ReadEvent } from "./schedule.ts";
-import type { DeliveryLogRow, FamilyStore } from "./store.ts";
+import type { FamilyStore } from "./store.ts";
 import type { CalendarStateOf, Config, MemberConfig } from "./types.ts";
 import { addDays, localDate } from "./week.ts";
 
-type Deliver = (target: DeliveryTarget, messages: readonly DiscordMessage[], key: string) => Promise<DeliveryOutcome>;
 type Store = Pick<FamilyStore, "appendDeliveryLog" | "appendReminderMode" | "deliveryDone" | "deliveryStreakStart" | "reminderModes">;
 
 export type ReminderDeps = {
@@ -24,8 +24,6 @@ export type ReminderDeps = {
   readCalendars?: (config: Config, span: { range: { start: string; end: string; timezone: string } }) => Promise<CalendarStateOf<ReadEvent>>;
   log: (line: string) => void;
 };
-
-const TICK_MS = 60_000;
 
 export function leadsOf(config: Config): number[] {
   return config.reminderLeadMinutes ?? [15];
@@ -40,7 +38,7 @@ function roster(config: Config): readonly MemberConfig[] {
 }
 
 function modeOf(member: MemberConfig, stored: Readonly<Record<string, ReminderMode>>): ReminderMode {
-  return stored[member.id] ?? member.reminders ?? "off";
+  return (Object.hasOwn(stored, member.id) ? stored[member.id] : undefined) ?? member.reminders ?? "off";
 }
 
 /** Timed events in the window, copies merged, owners in roster order. All-day events are not reminders. */
@@ -84,44 +82,31 @@ async function reminderEvents(deps: ReminderDeps, now: number): Promise<Reminder
   });
 }
 
-function rowOf(key: string, target: string, outcome: DeliveryOutcome, targetKind: "member" | "channel"): DeliveryLogRow {
-  const base = { deliveryKey: key, kind: "reminder" as const, target, targetKind };
-  switch (outcome.status) {
-    case "sent":
-      return { ...base, status: "sent", receiptJson: JSON.stringify(outcome.receipt) };
-    case "partial":
-      return { ...base, status: "partial", errorKind: outcome.errorKind, errorDetail: outcome.detail, receiptJson: JSON.stringify(outcome.receipt) };
-    case "claimed":
-      return { ...base, status: "unknown", errorKind: "other", errorDetail: "host already holds this delivery key (claimed)" };
-    default:
-      return { ...base, status: outcome.status, errorKind: outcome.errorKind, errorDetail: outcome.detail };
-  }
-}
-
 /** One poll: each due reminder is sent once to each owner, by that person's mode. */
 export async function reminderTick(deps: ReminderDeps, now: number): Promise<void> {
   const store = deps.store();
   if (!store) return;
   const leads = leadsOf(deps.config);
   if (leads.length === 0) return;
+  const recipients = roster(deps.config);
+  const stored = await store.reminderModes();
+  if (!recipients.some((member) => modeOf(member, stored) !== "off")) return;
   const events = await reminderEvents(deps, now);
   if (!events) {
     deps.log("oc-family-pack: reminders wait: the calendar read failed");
     return;
   }
-  const stored = await store.reminderModes();
-  const members = new Map(roster(deps.config).map((member) => [member.id, member]));
+  const members = new Map(recipients.map((member) => [member.id, member]));
   const who = (event: ReminderEvent) => event.owners.map((owner) => owner.displayName);
   for (const due of dueReminders(events, now, deps.config.timezone, leads, quietOf(deps.config))) {
     const member = members.get(due.profileId);
-    const mode = member ? modeOf(member, stored) : "off";
-    if (mode === "off") continue;
-    // No Discord id means no DM. Channel mode still works as a plain-text
-    // mention in the summary channel; a repeated no-channel row is only for
-    // an explicit dm request with nowhere to send it.
-    if (member?.discordId === undefined && mode === "dm") continue;
+    if (!member || modeOf(member, stored) === "off") continue;
     const prior = (due.event.legacyIds ?? []).map((id) => reminderKey(id, due.leadMinutes, due.event.updated, due.profileId));
     if (await store.deliveryDone(due.key) || (await Promise.all(prior.map((key) => store.deliveryDone(key)))).some(Boolean)) continue;
+    // Chat or People may have changed while reading calendars and the delivery log.
+    const mode = modeOf(member, await store.reminderModes());
+    if (mode === "off" || (mode === "dm" && !member.discordId)) continue;
+    if (recipients !== roster(deps.config)) return;
     const channel = deps.config.summaryChannel;
     let outcome: DeliveryOutcome;
     let target: string;
@@ -137,7 +122,7 @@ export async function reminderTick(deps: ReminderDeps, now: number): Promise<voi
       outcome = await deps.deliver({ member: due.profileId }, [reminderMessage(due.event, due.minsUntil, deps.config.timezone, who(due.event))], due.key);
       target = due.profileId;
     }
-    const row = rowOf(due.key, target, outcome, mode === "channel" && channel !== undefined ? "channel" : "member");
+    const row = deliveryRow(due.key, "reminder", target, outcome, mode === "channel" && channel !== undefined ? "channel" : "member");
     await store.appendDeliveryLog(row);
     if (row.status !== "sent") {
       deps.log(`oc-family-pack: reminder logged ${row.status} (${row.errorKind})`);
@@ -148,23 +133,7 @@ export async function reminderTick(deps: ReminderDeps, now: number): Promise<voi
 
 /** Polls every minute from now; ticks never overlap. Returns the stop function. */
 export function startReminders(deps: ReminderDeps, now: () => number = Date.now): () => void {
-  if (deps.config.demo) return () => {};
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
-    try {
-      await reminderTick(deps, now());
-    } catch (error) {
-      deps.log(`oc-family-pack: reminder tick failed: ${error instanceof Error ? error.name : "error"}`);
-    } finally {
-      running = false;
-    }
-  };
-  void tick();
-  const timer = setInterval(() => void tick(), TICK_MS);
-  timer.unref?.();
-  return () => clearInterval(timer);
+  return pollDelivery("reminder", deps, reminderTick, now);
 }
 
 const MODE_LINE: Record<ReminderMode, (name: string) => string> = {
@@ -240,7 +209,6 @@ export const SetReminderModeSchema = Type.Object(
 
 /** The agent's set_reminder_mode tool. The host checks the schema; this checks who is asking. */
 export function reminderTool(config: Config, store: () => Store | undefined, facts: ToolFacts) {
-  const members = roster(config);
   return {
     name: SET_REMINDER_MODE_TOOL,
     label: "Reminder delivery",
@@ -250,6 +218,7 @@ export function reminderTool(config: Config, store: () => Store | undefined, fac
       const input = params as { member?: unknown; mode?: unknown };
       const member = typeof input?.member === "string" ? input.member : "";
       const mode = input?.mode === "dm" || input?.mode === "channel" || input?.mode === "off" ? input.mode : undefined;
+      const members = roster(config);
       const saved = store();
       const result =
         mode === undefined || member.length === 0

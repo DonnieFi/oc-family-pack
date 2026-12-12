@@ -1,37 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { databasePath, freshStore } from "../scripts/test-store.ts";
+import { test } from "node:test";
 import { briefTick, dueBriefs, type BriefDeps } from "./briefs.ts";
 import { parseConfig } from "./config.ts";
 import type { DeliveryOutcome, DeliveryTarget, DiscordMessage } from "./discord-delivery.ts";
 import type { FamilyStore } from "./store.ts";
 import type { Config } from "./types.ts";
 import { localTime } from "./week.ts";
-
-// The built store, as production loads it (see store.test.ts).
-const DIST_STORE = new URL("../dist/store.js", import.meta.url);
-type OpenStore = (options: { stateDir: string }) => Promise<FamilyStore>;
-let openFamilyStore: OpenStore;
-const dirs: string[] = [];
-const stores: FamilyStore[] = [];
-const paths = new Map<FamilyStore, string>();
-before(async () => {
-  ({ openFamilyStore } = (await import(DIST_STORE.href)) as { openFamilyStore: OpenStore });
-});
-after(async () => {
-  for (const store of stores) await store.stop();
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-});
-async function freshStore(): Promise<FamilyStore> {
-  const dir = mkdtempSync(join(tmpdir(), "ocfp-briefs-"));
-  dirs.push(dir);
-  const store = await openFamilyStore({ stateDir: dir });
-  stores.push(store);
-  paths.set(store, join(dir, "plugins", "oc-family-pack", "oc-family-pack.sqlite"));
-  return store;
-}
 
 const TZ = "America/Halifax";
 const at = (date: string, hours: number) => localTime(date, hours, TZ);
@@ -88,7 +63,7 @@ function rig(store: FamilyStore, answer: Answer = () => SENT, overrides: Partial
 type Row = { delivery_key: string; kind: string; target: string; status: string; error_kind: string | null };
 async function rows(store: FamilyStore): Promise<Row[]> {
   const { DatabaseSync } = await import("node:sqlite");
-  const db = new DatabaseSync(paths.get(store)!, { readOnly: true });
+  const db = new DatabaseSync(databasePath(store), { readOnly: true });
   try {
     return db.prepare("SELECT delivery_key, kind, target, status, error_kind FROM oc_family_pack_delivery_log ORDER BY id").all().map((row) => ({ ...row }) as Row);
   } finally {

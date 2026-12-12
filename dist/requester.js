@@ -28,12 +28,11 @@ export function requesterFromFacts(members, facts) {
  * keys match.
  */
 export function writeRequesterFromFacts(members, facts) {
-    const senderId = facts.senderId?.trim() ? facts.senderId : undefined;
-    if (facts.channel?.trim().toLowerCase() === "discord" && senderId !== undefined) {
-        const member = members.find((entry) => entry.discordId === senderId);
-        return member ? { from: "discord", member } : { from: "discord" };
+    // A channel without a Discord sender may come from a caller-set HTTP header.
+    if (facts.channel?.trim().toLowerCase() === "discord" && !facts.senderId?.trim()) {
+        return { from: "tool", senderIsOwner: facts.senderIsOwner === true };
     }
-    return { from: "tool", senderIsOwner: facts.senderIsOwner === true };
+    return requesterFromFacts(members, facts);
 }
 /**
  * What a calendar write may believe about a tool call's sender. The host marks every HTTP
@@ -48,7 +47,7 @@ export function writeRequesterFromFacts(members, facts) {
 export function toolWriteFacts(tool) {
     if (tool.conversationReadOrigin === "direct-operator")
         return { senderIsOwner: tool.senderIsOwner };
-    return { channel: tool.messageChannel, senderId: tool.requesterSenderId, senderIsOwner: tool.senderIsOwner };
+    return { sessionKey: tool.sessionKey, channel: tool.messageChannel, senderId: tool.requesterSenderId, senderIsOwner: tool.senderIsOwner };
 }
 /**
  * The requester for a calendar write: a page's client scopes, or a tool call read through

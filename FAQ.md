@@ -47,7 +47,7 @@ installer asks you to accept the plugin's capabilities first.
 ## Where does my family data go?
 
 On a live Gateway, gog runs on that host and reads and writes Google Calendar.
-The Control UI renders the week, and each page load reads the week again.
+The Control UI renders the week, and each page load requests the week. Calendar data can come from the cache until it expires or a change invalidates it.
 Demo mode (`demo: true`) does not read real calendars. It shows a sample week.
 
 The plugin also keeps a SQLite database on the Gateway host at
@@ -147,16 +147,11 @@ during quiet hours waits, and goes out in the hour after they end. All-day
 events are not reminders. Each person gets a direct message, a mention in the summary
 channel, or nothing. Omitted means nothing, even when the person has a
 Discord id. On Discord, `set_reminder_mode`
-changes your own; changing someone else's needs a parent.
+changes your own delivery. A parent can change someone else’s. A stored chat choice takes priority over the People default across restarts. Use the same tool to set it to off.
 
 ## Do the family commands change config?
 
-No.
-
-`openclaw family setup` prints a config patch and never writes it.
-`openclaw family gog` never passes `--readonly`.
-`openclaw family access` changes nothing. It reports the sign-in mode, or
-prints the steps for one.
+Setup and LAN previews print patches. Saving a card in People writes the roster. The optional Windows install and confirmed Caddy password reset have separate effects described in [Household LAN](HOUSEHOLD-LAN.md). The gog sign-in flow can change calendar authorization.
 
 ## What can a kid ask?
 
@@ -176,7 +171,7 @@ Authelia.
 
 ## What is a family member?
 
-A member is the household's record of a person, in `plugins.entries.oc-family-pack.config.members`. Only `name` is required. `id` is the household person id: an explicit `id`, otherwise the login, otherwise a lower-case slug of the name. Write the id down with `openclaw family setup --materialize-ids` before renaming someone or changing their login. `role` is `parent`, `kid`, or `guest`, and defaults to guest. Optional fields are `profileId` (or `login`), `gatewayProfileId`, `aliases`, `email`, `phone`, `color`, `discordId`, `reminders` (`dm`, `channel`, or `off`), and `devices`. `displayName` is the older spelling of `name` and still loads.
+A member is the household's record of a person, in `plugins.entries.oc-family-pack.config.members`. Only `name` is required. `id` is the household person id: an explicit `id`, otherwise the login, otherwise a lower-case slug of the name. Write the id down with `openclaw family setup --materialize-ids` before renaming someone or changing their login. `role` is `parent`, `kid`, or `guest`, and defaults to guest. Public roster responses replace email-shaped member IDs with stable opaque IDs. Optional fields are `haUserId`, `speakerId`, `profileId` (or `login`), `gatewayProfileId`, `aliases`, `email`, `phone`, `color`, `discordId`, `reminders` (`dm`, `channel`, or `off`), and `devices`. `displayName` is the older spelling of `name` and still loads.
 
 `profileId` and `login` are the sign-in username, lower case, matched exactly to the trusted-proxy user. They are not the Gateway's internal profile id, and the login is never made up from the name. `gatewayProfileId` is that internal id, matched only when the host attests it on the connection. Someone with no login is not that person on the Family page unless a host-attested profile id matches; they still count in chat when their `discordId` matches. Setup's Members step stays To do until there is a parent. The chips on the Family page filter the week in the view. They do not add a person, and they are not identity. A kid sees their own classes because sign-in matches `profileId`. The fields and the steps are in [SETUP.md](SETUP.md).
 

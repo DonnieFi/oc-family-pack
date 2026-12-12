@@ -143,7 +143,7 @@ const handlers = {
     },
     "reminderMode.latest": () => {
         const rows = db.prepare("SELECT profile_id AS profileId, mode FROM oc_family_pack_reminder_mode WHERE id IN (SELECT MAX(id) FROM oc_family_pack_reminder_mode GROUP BY profile_id)").all();
-        const modes = {};
+        const modes = Object.create(null);
         for (const row of rows)
             modes[row.profileId] = row.mode;
         return modes;

@@ -832,3 +832,17 @@ test("a page write with a viewer cannot touch a hidden calendar", async () => {
   assert.deepEqual(s.log.rows, []);
   assert.deepEqual(s.gog.writes(), []);
 });
+
+test("owner-flagged voice cannot inspect a private event or request a shared change", async () => {
+  const s = setup();
+  const sessionKey = "agent:family:openclaw-home-assistant:" + "a".repeat(64);
+  for (const requester of [{ channel: "openclaw-home-assistant" }, { senderId: "ha_session_user:alex" }]) {
+    for (const event of ["c0/ev1", "c1/ev1"]) {
+      const result = await s.hooks[0]!.handler({ toolName: "calendar_delete", params: { event } },
+        { toolName: "calendar_delete", sessionKey, requester: { ...requester, senderIsOwner: true } });
+      assert.equal(result?.block, true);
+      assert.equal(result?.requireApproval, undefined);
+    }
+  }
+  assert.deepEqual(s.gog.calls, []);
+});

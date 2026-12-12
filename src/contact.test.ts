@@ -51,3 +51,10 @@ test("an unknown id, a blank id, and an email used as an id are refused without 
   assert.equal(asEmail.content[0]?.text.includes(EMAIL), false);
   assert.equal(asEmail.content[0]?.text.includes("example.com"), false);
 });
+
+test("an owner flag on a voice turn never exposes contacts", async () => {
+  for (const facts of [{ messageChannel: "openclaw-home-assistant" }, { sessionKey: "agent:family:openclaw-home-assistant:" + "b".repeat(64) }]) {
+    const result = await familyContact(config(), { ...facts, senderIsOwner: true }).execute("test", { id: "riley" });
+    assert.equal(result.details.status, "refused");
+  }
+});

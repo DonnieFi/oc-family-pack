@@ -354,6 +354,11 @@ test("the directory methods return the roster to a parent and a preview that doe
   assert.equal(body.members[0]?.email, "riley@example.com");
   assert.equal(body.members[0]?.reminders, "off");
   assert.match(body.persistence, /does not write the Gateway config/);
+  seen.length = 0;
+  await directoryMethod(() => config, () => raw, false, async () => ({}))({
+    client: owner, respond, hasCurrentClientAuthority: () => false,
+  });
+  assert.equal("members" in (seen[0] as object), false);
 
   seen.length = 0;
   await directoryPreviewMethod(() => config, () => raw)({ client: owner, params: { op: "edit", edits: [{ id: "person-riley", login: "riley-home" }] }, respond });
@@ -551,4 +556,17 @@ test("haUserId and speakerId survive unrelated directory edits, can be set or cl
   assert.equal("speakerId" in updated[0]!, false);
   assert.equal(updated[1]?.haUserId, "ha-riley-2");
   assert.equal(updated[1]?.speakerId, "riley");
+});
+
+test("two People tabs preserve unrelated edits and reject competing changes", async () => {
+  const { changedFields } = await import("./directory-contract.ts");
+  const raw = { id: "alex", name: "Alex", speakerId: "first" };
+  const original = directoryMembers(parseConfig({ members: [raw] }).members)[0]!;
+  const edit = changedFields(original, { ...original, displayName: "Alex Morgan" });
+  assert.deepEqual(edit, { id: "alex", displayName: "Alex Morgan", expected: { displayName: "Alex" } });
+  const latest = { ...raw, speakerId: "second" };
+  const result = planDirectoryEdit([latest], [edit]);
+  assert.ok(result.ok);
+  assert.deepEqual(result.members, [{ ...latest, name: "Alex Morgan" }]);
+  assert.equal(planDirectoryEdit([{ ...latest, name: "Sam" }], [edit]).ok, false);
 });
