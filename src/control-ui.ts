@@ -214,45 +214,48 @@ function watchRequest<T>(
   };
 }
 
-/**
- * Place Today on a fresh Home once. A week payload is not a board, so a
- * request that does not answer `{ seeded }` does nothing. A kid, who cannot
- * write, is not asked and does not consume the seed.
- */
-export async function settleTodayHome(host: ControlUiHost, agentId: string, onPrompt: (show: boolean) => void): Promise<void> {
+type TodayHomeTarget = { sessionKey: string; agentId: string };
+
+// A work default is never a fallback. The week, the default and the sole
+// agent must agree before the operator's Home can be resolved.
+function canUseHome(host: ControlUiHost, agentId: string): boolean {
+  return !host.signal.aborted && host.connection.connected && host.connection.canRead && host.connection.canWrite &&
+    host.agents.rows.length === 1 && host.agents.rows[0]?.id === agentId;
+}
+
+function canPlaceToday(host: ControlUiHost, agentId: string): boolean {
+  return canUseHome(host, agentId) && host.agents.defaultId?.trim() === agentId;
+}
+
+/** Return a pin target only for a parent who removed Today from a visible Home. */
+export async function settleTodayHome(
+  host: ControlUiHost, agentId: string, page = host.signal, revoked = host.signal,
+): Promise<TodayHomeTarget | null> {
+  const authorized = () => !revoked.aborted && canPlaceToday(host, agentId);
+  const active = () => !page.aborted && authorized();
   try {
-    if (host.signal?.aborted) return;
-    if (!host.connection?.canRead || !host.connection.canWrite || typeof host.request !== "function") {
-      onPrompt(false);
-      return;
-    }
-    // A multi-agent default may be a work board. Leave placement to the user.
-    if (host.agents?.rows?.length !== 1 || host.agents.rows[0]?.id !== agentId || (host.agents.defaultId && agentId !== host.agents.defaultId)) {
-      onPrompt(false);
-      return;
-    }
+    const alias = homeSessionKey(agentId);
+    if (!alias || !active()) return null;
+    const resolved = await host.request<{ ok: boolean; key?: string; agentId?: string }>("sessions.resolve", {
+      key: host.sessions.normalizeKey(alias), agentId, allowMissing: true,
+    });
+    if (!active() || resolved?.ok !== true || !resolved.key?.trim() || resolved.agentId !== agentId) return null;
+    const target = { sessionKey: resolved.key, agentId };
     const seeded = seededFlag(await host.request(TODAY_HOME_METHOD, {}));
-    if (host.signal?.aborted || seeded === undefined) {
-      onPrompt(false);
-      return;
-    }
-    const sessionKey = homeSessionKey(agentId);
-    const widgets = widgetsOf(await host.request("board.get", { sessionKey }));
-    if (host.signal?.aborted || widgets === undefined) {
-      onPrompt(false);
-      return;
-    }
+    if (!active() || seeded === undefined) return null;
+    const widgets = widgetsOf(await host.request("board.get", target));
+    if (!active() || widgets === undefined) return null;
     const decision = todayHomeDecision({ canWrite: true, seeded, widgets });
     if (decision === "place") {
-      await host.request("board.widget.put", todayPutParams(sessionKey));
-      if (host.signal?.aborted) return;
-      await host.request(TODAY_HOME_METHOD, { claim: true });
-      onPrompt(false);
-      return;
+      await host.request("board.widget.put", { ...todayPutParams(target.sessionKey), agentId });
+      // A completed placement still counts if the page just closed. A
+      // different household or a loss of authority invalidates the claim.
+      if (authorized()) await host.request(TODAY_HOME_METHOD, { claim: true });
     }
-    onPrompt(decision === "prompt");
+    return decision === "prompt" ? target : null;
   } catch {
-    onPrompt(false);
+    // A missing or inaccessible Home must not prevent the Family page loading.
+    return null;
   }
 }
 
@@ -371,13 +374,14 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
   /** The brief line stays off during the first load and when the week is denied. */
   let showDelivery = false;
   let deliveryView: { line: string; failed: boolean } | undefined;
-  let showTodayPin = false;
+  let todayPinTarget: TodayHomeTarget | null = null;
+  let homeCheck: AbortController | undefined;
   let viewKind: Load["kind"] = "loading";
   const pinLine = h("p", { class: "ocfp-today-pin" });
 
   function syncTodayPin() {
     pinLine.remove();
-    if (!showTodayPin || viewKind === "loading" || viewKind === "denied") return;
+    if (!todayPinTarget || viewKind !== "ready") return;
     const button = on(h("button", { type: "button", class: "ocfp-btn ocfp-btn-today" }, "Pin Today on Home"), "click", () => {
       void pinToday();
     });
@@ -385,12 +389,43 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
     content.append(pinLine);
   }
 
+  function clearTodayHome() {
+    homeCheck?.abort();
+    homeCheck = undefined;
+    todayPinTarget = null;
+    pinLine.remove();
+  }
+
+  // Wait for both the week and the roster. A reconnect needs a new week
+  // before we can use its household agent, even if the roster is unchanged.
+  function checkTodayHome() {
+    if (!alive()) return;
+    if (!weekLoaded || viewKind !== "ready" || !householdAgentId || !canUseHome(host, householdAgentId)) {
+      clearTodayHome();
+      return;
+    }
+    if (todayPinTarget) return;
+    if (!canPlaceToday(host, householdAgentId)) {
+      clearTodayHome();
+      return;
+    }
+    if (homeCheck) return;
+    homeCheck = new AbortController();
+    const { signal } = homeCheck;
+    void settleTodayHome(host, householdAgentId, lifetime, signal).then(target => {
+      if (!alive() || signal.aborted) return;
+      todayPinTarget = target;
+      syncTodayPin();
+    });
+  }
+
   async function pinToday() {
+    const target = todayPinTarget;
+    if (!alive() || !target || target.agentId !== householdAgentId || !canUseHome(host, target.agentId)) return;
     try {
-      if (!householdAgentId) return;
-      await host.request("board.widget.put", todayPutParams(homeSessionKey(householdAgentId)));
-      if (!alive()) return;
-      showTodayPin = false;
+      await host.request("board.widget.put", { ...todayPutParams(target.sessionKey), agentId: target.agentId });
+      if (!alive() || todayPinTarget !== target) return;
+      todayPinTarget = null;
       syncTodayPin();
     } catch {
       // The button stays. Opening the page again tries once more.
@@ -420,6 +455,7 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
   function render(load: Load) {
     if (!alive()) return;
     viewKind = load.kind;
+    if (load.kind !== "ready") clearTodayHome();
     root.removeAttribute("aria-busy");
     if (load.kind === "loading") {
       showDelivery = false;
@@ -465,14 +501,10 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
   function renderWeek(week: WeekPayload) {
     weekLoaded = true;
     if (householdAgentId !== week.householdAgentId) {
+      clearTodayHome();
       householdAgentId = week.householdAgentId;
-      showTodayPin = false;
-      if (householdAgentId) void settleTodayHome(host, householdAgentId, show => {
-        if (!alive() || householdAgentId !== week.householdAgentId) return;
-        showTodayPin = show;
-        syncTodayPin();
-      });
     }
+    checkTodayHome();
     renderAgents();
     if (syncAnchor(week.today)) {
       closeDialog();
@@ -1200,7 +1232,11 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
     );
   };
 
-  const stopHost = host.subscribe(renderAgents);
+  const stopHost = host.subscribe(() => {
+    if (!host.connection.connected) weekLoaded = false;
+    renderAgents();
+    checkTodayHome();
+  });
   renderAgents();
   watchWeek();
   loadDelivery();

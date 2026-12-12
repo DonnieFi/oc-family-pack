@@ -7,10 +7,10 @@ export const TODAY_KIND = `oc-family-pack:${TODAY_WIDGET_ID}`;
 export type TodayWidgetRef = { name?: string | undefined; pluginKind?: string | undefined };
 export type TodayHomeDecision = "place" | "prompt" | "ready";
 
-/** The main session Home reads. An unset agent is the default `main` agent. */
-export function homeSessionKey(agentId: string | null | undefined): string {
-  const id = typeof agentId === "string" && agentId.trim() !== "" ? agentId.trim() : "main";
-  return `agent:${id}:main`;
+/** A Home alias for the host to normalize; no target exists until its default agent is known. */
+export function homeSessionKey(agentId: string | null | undefined): string | undefined {
+  const id = agentId?.trim();
+  return id ? `agent:${id}:main` : undefined;
 }
 
 export function todayPutParams(sessionKey: string) {

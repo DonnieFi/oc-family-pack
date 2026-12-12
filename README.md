@@ -67,7 +67,7 @@ A signed-in kid already sees their own classes without pressing a chip. The Gate
 | --- | --- | --- |
 | Family page | Monday–Sunday week, dedicated top uniform strip, synced homework toggle, optional school-off mode (`showSchool: false`), person chips that filter the week and include that person's classes, Environment Canada weather, and a chat strip | Available |
 | People & Multiplayer | Native OpenClaw profile linking (`gatewayProfileId`), live online presence dots (`system-presence`), roster editing/saving, and native Household Guest & `household-parent` role presets | Available |
-| Today widget | Up to three highlights. On a single household agent, opening Family can add Today to a fresh Home for a parent. Shared fleets can add the widget manually. | Available |
+| Today widget | Up to three highlights. On a single household agent, opening Family can add Today to an accessible Home for a parent. Shared fleets can add the widget manually. | Available |
 | Calendar changes | One write path from the page and from chat. A parent approves anything a kid cannot change alone. No undo | Available |
 | Daily and weekly briefs | 07:00 daily and Sunday 20:00 weekly, posted to the Discord summary channel you configure | Available |
 | Reminders | A lead time, quiet hours, and a per-person mode: direct message, summary channel, or off | Available |
@@ -198,7 +198,7 @@ The weather card shows current conditions, today's high and low, and the next fo
 
 **Chat with** opens the household agent only when the Gateway allows it. Use OpenClaw’s session list to view an invitation. Family Pack never invites a parent automatically.
 
-The week grid has its own **Today** jump. That is not the dashboard widget. The widget id is `family-today`. It sits on the Control UI dashboard and shows up to three highlight lines. When the day is quiet it says "Looks like a quiet day — nothing urgent." When the read fails it says "Couldn't load today." Without read access it says "You need read access to see today." The week page, without read access, says "You need read access to see the family week." The widget's Home seed and pin prompt are parent-only; a kid still sees the week page.
+The week grid has its own **Today** jump. That is not the dashboard widget. The widget id is `family-today`. It sits on the Control UI dashboard and shows up to three highlight lines. When the day is quiet it says "Looks like a quiet day — nothing urgent." When the read fails it says "Couldn't load today." Without read access it says "You need read access to see today." The week page, without read access, says "You need read access to see the family week." Only parents can place or pin Today. Kids can still see the week page. Family waits for the household agent and checks that the signed-in operator can open its Home conversation. If that Home is missing or inaccessible, Family leaves it alone. The pin button always targets the Home that was checked.
 
 The page also shows the latest delivery as one sentence, for example "Daily brief sent to Alex." or "No brief has been sent yet." It does not show a channel id or a clock time.
 
