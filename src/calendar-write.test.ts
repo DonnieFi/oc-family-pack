@@ -1169,9 +1169,11 @@ test("a repeating event's later occurrences go through the series with --scope a
     const keys = (json: string | null) => (json === null ? null : Object.keys(JSON.parse(json) as object).sort());
     assert.deepEqual(rows.map((row) => [row.op, keys(row.before_json), keys(row.after_json)]), [
       ["update", ["allDay", "end", "recurrence", "seriesStart", "start", "summary"], ["allDay", "end", "location", "originalStart", "scope", "start", "summary"]],
-      ["delete", ["allDay", "end", "recurrence", "seriesStart", "start", "summary"], ["originalStart", "scope"]],
+      ["delete", ["allDay", "end", "location", "recurrence", "seriesStart", "start", "summary"], ["originalStart", "scope"]],
     ]);
     assert.deepEqual(parsed(rows[0]?.before_json ?? null)?.recurrence, ["RRULE:FREQ=WEEKLY;BYDAY=TU", "EXDATE:20261020T210000Z"]);
+    // The preceding edit changed the master in this provider fixture, leaving its exception untouched.
+    assert.equal(parsed(rows[1]?.before_json ?? null)?.location, "Pool");
     // One occurrence is the instance itself, with no series flags.
     seed(gog, { id: "swim_1027", summary: "Swim", location: undefined, start: "2026-10-27T21:00:00.000Z", end: "2026-10-27T22:00:00.000Z", recurringEventId: "swim", originalStart: "2026-10-27T21:00:00.000Z" });
     const single = done(await changeEvent(deps(gog, store), change("delete", "swim_1027")));

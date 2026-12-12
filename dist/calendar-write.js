@@ -358,6 +358,9 @@ function readSnapshot(item) {
         event.description = item.description.trim();
     if (typeof item.recurringEventId === "string" && item.recurringEventId)
         event.recurringEventId = item.recurringEventId;
+    if (Array.isArray(item.recurrence) && item.recurrence.length) {
+        event.recurrence = item.recurrence.filter((line) => typeof line === "string");
+    }
     const original = readWhen(item.originalStartTime);
     if (original)
         event.originalStart = original.at;
@@ -385,7 +388,44 @@ export async function getEvent(deps, calendarId, eventId) {
     if (!event || !isRecord(item))
         throw new Error("oc-family-pack: gog returned an unreadable event");
     const version = versionOf(item);
-    return { status: "found", event, raw: item, ...(version ? { version } : {}) };
+    return { status: "found", event, ...(version ? { version } : {}) };
+}
+/** Resolve the same target for approval, retry detection and execution. A dated exception
+ * can differ from its series. Both must be visible and both versions must still match. */
+export async function changeSubject(deps, calendarId, found, scope, change, canRead) {
+    const occurrence = found.event;
+    if (!occurrence || (canRead && !canRead(occurrence.title)))
+        return { status: "not-found" };
+    // A series id without an instance defaults to the entire series in gog.
+    if (occurrence.recurrence || (scope && scope !== "single" && !occurrence.recurringEventId)) {
+        return { status: "invalid", message: "Please choose a dated occurrence of the repeating event. Nothing was changed." };
+    }
+    let event = occurrence;
+    let version = found.status === "found" ? found.version : undefined;
+    let series;
+    if (scope && scope !== "single" && occurrence.recurringEventId) {
+        const parent = await getEvent(deps, calendarId, occurrence.recurringEventId);
+        if (parent.status !== "found")
+            return { status: "series-gone" };
+        if (!parent.event.recurrence?.length || (canRead && !canRead(parent.event.title)))
+            return { status: "not-found" };
+        series = parent.event;
+        version = version && parent.version ? JSON.stringify([version, series.eventId, parent.version]) : undefined;
+        event = series;
+        if (scope === "future") {
+            // A rescheduled exception's current time and length need not match the regular slot.
+            const start = occurrence.originalStart;
+            if (!start || (parseDate(start) !== undefined) !== series.allDay)
+                return { status: "not-found" };
+            event = { ...series, ...applyChange(series, { start }) };
+        }
+    }
+    if (change.start === undefined && change.allDay !== undefined && change.allDay !== event.allDay) {
+        return { status: "invalid", message: "Please include a new start when switching between timed and all-day events. Nothing was changed." };
+    }
+    if (change.end !== undefined && change.end <= (change.start ?? event.start))
+        return { status: "invalid", message: END_BEFORE_START_CHANGE };
+    return { status: "ready", event, version, ...(series ? { series } : {}) };
 }
 /** Moves the end with the start when only the start changes, so the event keeps its length. */
 export function applyChange(before, change) {
@@ -466,7 +506,7 @@ function fieldsFromLog(logged) {
 }
 /**
  * Updates, moves or deletes one event at most once per request, under the base key's lock:
- * 1. recheck committed updates against the current event before treating them as retries;
+ * 1. recheck chat changes against the live calendars before treating them as retries.
  * 2. the event is read; a 404 is not found and writes no row (for a move, the destination
  *    is checked first, in case the move already happened);
  * 3. a deleted or cancelled event is not found and writes no row, except for a delete a parent
@@ -484,10 +524,10 @@ function fieldsFromLog(logged) {
  */
 /**
  * ux: an event already deleted (410) or cancelled when we first look is not found and logs
- * nothing, like a 404. Only a delete a parent approved counts it as done, since it was there
- * when they approved. A retry of a committed request is done by step 1.
+ * nothing, like a 404. A single event cancelled after approval is done. One cancelled
+ * occurrence says nothing about the rest of its series.
  */
-const goneIsDone = (request) => request.op === "delete" && request.approved !== undefined;
+const singleDelete = (request) => request.op === "delete" && (!request.series || request.series === "single");
 export async function changeEvent(deps, request) {
     let change = {};
     if (request.op === "update") {
@@ -505,10 +545,10 @@ export async function changeEvent(deps, request) {
     const row = { requestKey: key, baseKey: base, requester: request.requester, op: request.op, calendarId: request.calendarId, eventId: request.eventId };
     return withKeyLock(base, async () => {
         let committed;
-        const verifyUpdate = request.op === "update" && !request.perSubmit;
+        const recheck = !request.perSubmit;
         let priorKey = key;
         try {
-            if (verifyUpdate) {
+            if (recheck) {
                 const count = await deps.log.countCommittedWrites(base);
                 if (count > 0) {
                     priorKey = requestKey(base, count - 1);
@@ -537,7 +577,7 @@ export async function changeEvent(deps, request) {
             return { status: "existing", eventId: committed.eventId ?? request.eventId, key: priorKey, before, after, ...(from ? { seriesFrom: from } : {}) };
         };
         const prior = replay();
-        if (prior && !verifyUpdate && !request.canRead)
+        if (prior && !recheck && !request.canRead && !request.canReadDestination)
             return prior;
         const gogFailed = async (error, extra = {}, title) => ({
             ...(await failGog(deps, error, { ...row, ...extra })),
@@ -551,7 +591,11 @@ export async function changeEvent(deps, request) {
             if (found.status !== "found" && request.op === "move" && request.destinationId) {
                 const moved = await getEvent(deps, request.destinationId, request.eventId);
                 if (moved.status === "found") {
+                    if (request.canReadDestination && !request.canReadDestination(moved.event.title))
+                        return { status: "not-found" };
                     const before = pick(moved.event);
+                    if (prior?.status === "existing")
+                        return { ...prior, before, after: before };
                     const logged = { ...row, beforeJson: JSON.stringify(fiveFields(before)), afterJson: JSON.stringify({ calendarId: request.destinationId }) };
                     await logCommitted(deps, logged, true);
                     return { status: "existing", eventId: request.eventId, key, before, after: before };
@@ -561,26 +605,30 @@ export async function changeEvent(deps, request) {
         catch (error) {
             return gogFailed(error);
         }
-        if (found.status === "missing" || (found.status === "gone" && (!goneIsDone(request) || !found.event))) {
+        if (prior && singleDelete(request) && found.status !== "found" && !request.canRead)
+            return prior;
+        if (found.status === "missing" || (found.status === "gone" && (!singleDelete(request) || !request.approved || !found.event))) {
             const title = found.event?.title ?? request.approved?.title;
             return title ? { status: "not-found", title } : { status: "not-found" };
         }
-        const event = found.event;
+        const occurrence = found.event;
+        let subject;
+        try {
+            subject = await changeSubject(deps, request.calendarId, found, request.series, change, request.canRead);
+        }
+        catch (error) {
+            return gogFailed(error, {}, occurrence.title);
+        }
+        if (subject.status === "series-gone" && prior && request.op === "delete" && !request.canRead)
+            return prior;
+        if (subject.status === "invalid")
+            return subject;
+        if (subject.status !== "ready")
+            return { status: "not-found" };
+        const { event, series, version } = subject;
         const before = pick(event);
-        if (prior?.status === "existing" && verifyUpdate && sameEvent(event, applyChange(event, change))) {
-            return { ...prior, before: request.canRead ? before : prior.before, after: before };
-        }
-        let series;
-        if (request.series && request.series !== "single" && event.recurringEventId) {
-            try {
-                series = await seriesOf(deps, request.calendarId, event.recurringEventId);
-            }
-            catch (error) {
-                return gogFailed(error, {}, event.title);
-            }
-        }
         const beforeJson = JSON.stringify({ ...fiveFields(before), ...(series ? { recurrence: series.recurrence, seriesStart: series.start } : {}) });
-        const seriesNote = series ? { scope: request.series, originalStart: event.originalStart ?? event.start } : undefined;
+        const seriesNote = series ? { scope: request.series, originalStart: occurrence.originalStart ?? occurrence.start } : undefined;
         const seriesFrom = series ? (request.series === "all" ? series.start : seriesNote?.originalStart) : undefined;
         const answer = (status, after) => ({
             status,
@@ -595,17 +643,22 @@ export async function changeEvent(deps, request) {
             await logCommitted(deps, { ...withBefore, ...(seriesNote ? { afterJson: JSON.stringify(seriesNote) } : {}) }, true);
             return answer("existing", before);
         }
-        if (request.approved && request.approved.version !== found.version) {
+        const after = request.op === "update" ? applyChange(event, change) : undefined;
+        const matches = after && sameEvent(event, after) &&
+            (request.series !== "future" || (occurrence.allDay === event.allDay && sameEvent(occurrence, applyChange(occurrence, change))));
+        // A retry of the same stamped request sees a new version after our own write.
+        if (matches && prior?.status === "existing")
+            return { ...prior, before: request.canRead ? before : prior.before, after: before };
+        if (request.approved && request.approved.version !== version) {
             await logFailed(deps, withBefore);
             return { status: "failed", reason: "stale", title: request.approved.title };
         }
-        const to = target(event, request.series);
-        if (request.op === "update") {
-            const after = applyChange(event, change);
+        const to = target(occurrence, request.series);
+        if (after) {
             if (after.end <= after.start)
                 return { status: "invalid", message: END_BEFORE_START_CHANGE };
             const logged = { ...withBefore, afterJson: JSON.stringify({ ...fiveFields(after), ...(seriesNote ?? {}) }) };
-            if (sameEvent(event, after)) {
+            if (matches) {
                 await logCommitted(deps, logged, true);
                 return answer("existing", pick(after));
             }
@@ -658,14 +711,6 @@ function seriesFromLog(series, before, after) {
     const from = series === "all" ? before.seriesStart : after.originalStart;
     return typeof from === "string" ? from : undefined;
 }
-/** The repeating event's own recurrence lines (RRULE, EXDATE) and its first start. */
-async function seriesOf(deps, calendarId, seriesId) {
-    const found = await getEvent(deps, calendarId, seriesId);
-    if (found.status !== "found")
-        throw new Error("oc-family-pack: the series is gone");
-    const recurrence = Array.isArray(found.raw.recurrence) ? found.raw.recurrence.filter((line) => typeof line === "string") : [];
-    return { recurrence, start: found.event.start };
-}
 /** The pipeline entry for update, move and delete: the gate (source and destination), then changeEvent. */
 export async function submitChange(deps, submission) {
     const requester = deps.requester ?? resolveWriteRequester(deps.config.members, submission.context);
@@ -688,6 +733,7 @@ export async function submitChange(deps, submission) {
     return changeEvent(deps, {
         perSubmit: submission.context.source === "session-action",
         canRead: schoolGuard(deps.config, submission.calendar, requester),
+        canReadDestination: submission.destination && schoolGuard(deps.config, submission.destination, requester),
         requester: requesterTag(requester),
         scope,
         op: submission.op,

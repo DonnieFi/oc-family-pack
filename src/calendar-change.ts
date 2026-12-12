@@ -34,6 +34,7 @@ import {
 import {
   applyChange,
   changeBaseKey,
+  changeSubject,
   checkKey,
   END_BEFORE_START,
   END_BEFORE_START_CHANGE,
@@ -54,8 +55,7 @@ import {
 } from "./calendar-write.ts";
 import { writeRequesterFromFacts, type Requester } from "./requester.ts";
 import type { CalendarConfig, Config } from "./types.ts";
-import { visibleCalendarIds, viewerForRequester } from "./visibility.ts";
-import { gateWrite } from "./write-gate.ts";
+import { visibleWriteTargets, gateWrite } from "./write-gate.ts";
 
 export const CALENDAR_UPDATE_TOOL = "calendar_update";
 export const CALENDAR_MOVE_TOOL = "calendar_move";
@@ -275,8 +275,7 @@ export function calendarChangeHook(deps: CalendarWriteDeps, stamper: Stamper) {
       if (error instanceof ChangeInputError) return { block: true, blockReason: error.message };
       throw error;
     }
-    const visible = visibleCalendarIds(deps.config, viewerForRequester(prepared.requester));
-    if (!visible.has(prepared.calendar.id) || (prepared.destination !== undefined && !visible.has(prepared.destination.id))) {
+    if (!visibleWriteTargets(deps.config, prepared)) {
       return { block: true, blockReason: somethingWrongLine(op, undefined) };
     }
     const gate = gateWrite({
@@ -299,39 +298,49 @@ export function calendarChangeHook(deps: CalendarWriteDeps, stamper: Stamper) {
     const canRead = schoolGuard(deps.config, prepared.calendar, prepared.requester);
     if (found.event && canRead && !canRead(found.event.title)) return { block: true, blockReason: NO_SUCH_EVENT };
     if (found.status !== "found") return { block: true, blockReason: found.event ? notFoundLine(clean(found.event.title), place) : NO_SUCH_EVENT };
-    const name = clean(found.event.title);
-    // The tool refuses the change if the event has another version by then (arch, s5k.28).
-    const version = found.version;
+    const changes = prepared.fields ? normalizeChange(prepared.fields) : {};
+    let subject: Awaited<ReturnType<typeof changeSubject>>;
+    try {
+      subject = await changeSubject(deps, prepared.calendar.id, found, prepared.series, changes, canRead);
+    } catch {
+      return { block: true, blockReason: unreachableLine(op, undefined) };
+    }
+    if (subject.status === "invalid") return { block: true, blockReason: subject.message };
+    if (subject.status !== "ready") return { block: true, blockReason: NO_SUCH_EVENT };
+    const { event: current, version } = subject;
+    const name = clean(current.title);
     if (!version) return { block: true, blockReason: somethingWrongLine(op, name) };
     const where = prepared.destination ? calendarPlace(deps.config.members, prepared.destination) : place;
-    const when = bernieWhen(found.event, deps.config.timezone);
-    const changes = prepared.fields ? normalizeChange(prepared.fields) : {};
-    const nextEvent = applyChange(found.event, changes);
+    const when = bernieWhen(current, deps.config.timezone);
+    const nextEvent = applyChange(current, changes);
     const movesTo = timeChanges(changes) ? bernieWhen(nextEvent, deps.config.timezone) : undefined;
     const { who, asked } = asker(prepared.requester);
     const scope = prepared.series ?? (found.event.recurringEventId ? "single" : undefined);
     const prefix = scope === "all" ? "Entire series · " : scope === "future" ? "This and future occurrences · " : scope === "single" ? "This occurrence only · " : "";
     const details: string[] = [];
     if (scope === "future") details.push("From " + (found.event.originalStart ?? found.event.start) + ".");
-    if (changes.end !== undefined) details.push(`End: ${found.event.end} → ${nextEvent.end}.`);
-    if (nextEvent.allDay !== found.event.allDay) details.push(nextEvent.allDay ? "Make all-day." : "Make timed.");
+    if (changes.start !== undefined) {
+      details.push(`Start: ${current.start} → ${nextEvent.start}.`);
+    }
+    if (changes.end !== undefined) details.push(`End: ${current.end} → ${nextEvent.end}.`);
+    if (nextEvent.allDay !== current.allDay) details.push(nextEvent.allDay ? "Make all-day." : "Make timed.");
     for (const field of ["title", "location", "description"] as const) {
       const next = changes[field];
       if (next === undefined) continue;
       const summary = (value?: string) => fit(clean(value ?? "") || "(empty)", 40);
-      details.push(`${field}: ${summary(found.event[field])} → ${summary(next)}.`);
+      details.push(`${field}: ${summary(current[field])} → ${summary(next)}.`);
     }
     const shortName = fit(name, 60);
     const description = op === "move" ? moveApprovalDescription(asked, shortName, when, place, where) : approvalDescription(asked, shortName, when, place, movesTo);
     const beforeJson = JSON.stringify({
-      summary: found.event.title,
-      start: found.event.start,
-      end: found.event.end,
-      allDay: found.event.allDay,
-      ...(found.event.location ? { location: found.event.location } : {}),
+      summary: current.title,
+      start: current.start,
+      end: current.end,
+      allDay: current.allDay,
+      ...(current.location ? { location: current.location } : {}),
     });
     return {
-      params: { ...params, [STAMP_PARAM]: stamper.stamp(prepared.base, "approved", event.toolName, { version, title: fit(clean(found.event.title), APPROVAL_TITLE_MAX) }) },
+      params: { ...params, [STAMP_PARAM]: stamper.stamp(prepared.base, "approved", event.toolName, { version, title: fit(name, APPROVAL_TITLE_MAX) }) },
       requireApproval: {
         title: fit(prefix + approvalTitle(who, name, where, op), APPROVAL_TITLE_MAX),
         description: fit([...details, description].join(" "), APPROVAL_DESCRIPTION_MAX),
@@ -387,6 +396,7 @@ export function calendarChangeTool(op: ChangeOp, deps: CalendarWriteDeps, stampe
         if (error instanceof ChangeInputError) return reply(error.message, "refused");
         throw error;
       }
+      if (!visibleWriteTargets(deps.config, prepared)) return reply(somethingWrongLine(op, undefined), "refused");
       const opened = stamper.open(stamp, prepared.base, name);
       // An empty version goes only with a direct write: an approved change always carries what the hook read.
       if (opened === undefined || (opened.decision === "approved" && !opened.seen?.version)) {

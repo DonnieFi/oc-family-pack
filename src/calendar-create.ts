@@ -25,8 +25,7 @@ import type { GrantHolder } from "./grant.ts";
 import { toolWriteFacts, writeRequesterFromFacts, type CallFacts, type Requester } from "./requester.ts";
 import type { WriteLogRow, WriteStatus } from "./store.ts";
 import type { CalendarConfig, Config, MemberConfig } from "./types.ts";
-import { visibleCalendarIds, viewerForRequester } from "./visibility.ts";
-import { gateWrite, READ_ONLY } from "./write-gate.ts";
+import { visibleWriteTargets, gateWrite, READ_ONLY } from "./write-gate.ts";
 import { approvers } from "./write-permissions.ts";
 
 export const CALENDAR_CREATE_TOOL = "calendar_create";
@@ -372,7 +371,7 @@ export function calendarCreateHook(deps: CalendarWriteDeps, stamper: Stamper) {
       if (error instanceof CreateInputError) return { block: true, blockReason: error.message };
       throw error;
     }
-    if (!visibleCalendarIds(deps.config, viewerForRequester(prepared.requester)).has(prepared.calendar.id)) {
+    if (!visibleWriteTargets(deps.config, prepared)) {
       return { block: true, blockReason: somethingWrongLine("create", undefined) };
     }
     const gate = gateWrite({
@@ -432,6 +431,7 @@ export function calendarCreateTool(deps: CalendarWriteDeps, stamper: Stamper, ct
         if (error instanceof CreateInputError) return reply(error.message, "refused");
         throw error;
       }
+      if (!visibleWriteTargets(deps.config, prepared)) return reply(somethingWrongLine("create", undefined), "refused");
       const name = clean(prepared.normalized.title);
       const table = stamper.verify(stamp, prepared.base, CALENDAR_CREATE_TOOL);
       if (table === undefined) {

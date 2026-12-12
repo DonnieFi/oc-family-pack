@@ -2,8 +2,7 @@ import { Type } from "typebox";
 import { STAMP_PARAM } from "./approval-stamp.js";
 import { baseKey, changedWhileWaitingLine, checkKey, END_BEFORE_START, loggedFields, normalizeCreate, OP_VERB, requesterTag, requestKey, somethingWrongLine, submitCreate, unreachableLine, } from "./calendar-write.js";
 import { toolWriteFacts, writeRequesterFromFacts } from "./requester.js";
-import { visibleCalendarIds, viewerForRequester } from "./visibility.js";
-import { gateWrite, READ_ONLY } from "./write-gate.js";
+import { visibleWriteTargets, gateWrite, READ_ONLY } from "./write-gate.js";
 import { approvers } from "./write-permissions.js";
 export const CALENDAR_CREATE_TOOL = "calendar_create";
 /** How long a parent has to answer. The host's ceiling is 10 minutes and its default 2, so it is always passed. */
@@ -280,7 +279,7 @@ export function calendarCreateHook(deps, stamper) {
                 return { block: true, blockReason: error.message };
             throw error;
         }
-        if (!visibleCalendarIds(deps.config, viewerForRequester(prepared.requester)).has(prepared.calendar.id)) {
+        if (!visibleWriteTargets(deps.config, prepared)) {
             return { block: true, blockReason: somethingWrongLine("create", undefined) };
         }
         const gate = gateWrite({
@@ -344,6 +343,8 @@ export function calendarCreateTool(deps, stamper, ctx) {
                     return reply(error.message, "refused");
                 throw error;
             }
+            if (!visibleWriteTargets(deps.config, prepared))
+                return reply(somethingWrongLine("create", undefined), "refused");
             const name = clean(prepared.normalized.title);
             const table = stamper.verify(stamp, prepared.base, CALENDAR_CREATE_TOOL);
             if (table === undefined) {

@@ -1,3 +1,4 @@
+import { visibleCalendarIds, viewerForRequester } from "./visibility.js";
 import { approvers, pageIsParent, writeRight } from "./write-permissions.js";
 /** A page session without operator.write or operator.admin. */
 export const VIEW_ONLY = "This page is view-only for you, so I didn't change anything.";
@@ -5,6 +6,11 @@ export const VIEW_ONLY = "This page is view-only for you, so I didn't change any
 export const WRITES_OFF = "Calendar changes are turned off right now, so I didn't change anything.";
 /** gog's Google grant can't write to Calendar. */
 export const READ_ONLY = "I can only read the calendars right now, so I didn't change anything.";
+/** The roster may change while the host waits for a decision. Check both times. */
+export function visibleWriteTargets(config, request) {
+    const visible = visibleCalendarIds(config, viewerForRequester(request.requester));
+    return visible.has(request.calendar.id) && (!request.destination || visible.has(request.destination.id));
+}
 /**
  * The checks every calendar write passes before gog runs, in order:
  * 0. a page session that isn't a parent is view-only. The host already refuses
@@ -13,8 +19,7 @@ export const READ_ONLY = "I can only read the calendars right now, so I didn't c
  * 2. a read-only gog grant refuses everything; `unknown` lets the write through.
  * 3. the permission table, and `writes: "confirm"` sends what the agent proposes for approval.
  *    A parent's Save on the page skips confirm: the signed-in click is the approval.
- * A `table` decision from the before_tool_call hook replaces step 3, so an approved write
- * isn't sent for approval again; steps 0-2 always run.
+ * A parent approval satisfies step 3. A direct write still needs permission at execution.
  */
 export function gateWrite(input) {
     if (input.requester.from === "voice")
@@ -25,7 +30,7 @@ export function gateWrite(input) {
         return { decision: "refused", message: WRITES_OFF };
     if (input.grant === "read-only")
         return { decision: "refused", message: READ_ONLY };
-    if (input.table !== undefined)
+    if (input.table === "approved")
         return { decision: "write" };
     for (const calendar of input.destination ? [input.calendar, input.destination] : [input.calendar]) {
         const right = writeRight(input.members, input.requester, calendar);

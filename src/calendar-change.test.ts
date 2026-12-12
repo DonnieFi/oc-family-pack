@@ -59,7 +59,7 @@ function household(writes: "on" | "confirm" | "off" = "on"): Config {
   });
 }
 
-type Event = { id: string; calendarId: string; summary: string; start: string; end: string; status: string; etag?: string | undefined; updated?: string | undefined; recurringEventId?: string; originalStart?: string; recurrence?: string[] };
+type Event = { id: string; calendarId: string; summary: string; location?: string; description?: string; start: string; end: string; status: string; etag?: string | undefined; updated?: string | undefined; recurringEventId?: string; originalStart?: string; recurrence?: string[] };
 
 const gogError = (stderr: string) => Object.assign(new Error(`Command failed: gog\n${stderr}`), { stderr, code: 1 });
 const READONLY_STDERR = "Error: googleapi: Error 403: Request had insufficient authentication scopes., insufficientPermissions";
@@ -91,8 +91,10 @@ function fakeGog() {
       id: event.id,
       status: event.status,
       summary: event.summary,
-      start: { dateTime: event.start },
-      end: { dateTime: event.end },
+      start: event.start.includes("T") ? { dateTime: event.start } : { date: event.start },
+      end: event.end.includes("T") ? { dateTime: event.end } : { date: event.end },
+      location: event.location,
+      description: event.description,
       ...(event.recurringEventId ? { recurringEventId: event.recurringEventId, originalStartTime: { dateTime: event.originalStart } } : {}),
       ...(event.recurrence ? { recurrence: event.recurrence } : {}),
       ...(event.etag ? { etag: event.etag } : {}),
@@ -286,7 +288,7 @@ test("a kid's change waits for a parent: the approval names the event and when i
   const placeOnly = await call(s, "calendar_update", CALLA_ID, { event: wire("c1", event), location: "Main St" }, "deny");
   assert.match(placeOnly.approval!.description, /location: .* → Main St/);
   const later = await call(s, "calendar_update", CALLA_ID, { event: wire("c1", event), start: "2026-10-15T14:00:00-03:00" }, "deny");
-  assert.equal(later.approval?.description, "Calla asked on Discord. Dentist, Wednesday October 14 at 10:00 AM, on the Family calendar. It would move to Thursday October 15 at 2:00 PM.");
+  assert.equal(later.approval?.description, "Start: 2026-10-14T13:00:00.000Z → 2026-10-15T17:00:00.000Z. Calla asked on Discord. Dentist, Wednesday October 14 at 10:00 AM, on the Family calendar. It would move to Thursday October 15 at 2:00 PM.");
   assert.deepEqual(s.log.rows.map((row) => [row.op, row.status, row.eventId, JSON.parse(row.beforeJson ?? "{}").summary]), [
     ["delete", "denied", event.id, "Dentist"],
     ["update", "timed-out", event.id, "Dentist"],
@@ -849,7 +851,8 @@ test("owner-flagged voice cannot inspect a private event or request a shared cha
 
 test("approvals distinguish one occurrence, future occurrences and the whole series", async () => {
   const s = setup();
-  const event = seed(s, { calendarId: FAMILY_CAL, recurringEventId: "series", summary: "Practice ".repeat(50) });
+  seed(s, { calendarId: FAMILY_CAL, id: "series", recurrence: ["RRULE:FREQ=WEEKLY"], summary: "Practice ".repeat(50) });
+  const event = seed(s, { calendarId: FAMILY_CAL, recurringEventId: "series", summary: "Practice ".repeat(50), originalStart: "2026-10-14T13:00Z" });
   for (const [scope, prefix] of [["single", "This occurrence only"], ["future", "This and future"], ["all", "Entire series"]] as const) {
     const { approval } = await call(s, "calendar_delete", CALLA_ID, { event: wire("c1", event), scope }, "deny");
     assert.ok(approval && approval.title.startsWith(prefix));
@@ -880,4 +883,287 @@ test("an end-only edit shows the proposed end in the approval", async () => {
   const event = seed(s, { calendarId: FAMILY_CAL });
   const { approval } = await call(s, "calendar_update", CALLA_ID, { event: wire("c1", event), end: "2026-10-14T15:00Z" }, "deny");
   assert.match(approval!.description, /14:00:00.000Z → 2026-10-14T15:00:00.000Z/);
+});
+
+test("move recovery checks the destination audience before replying or logging", async () => {
+  for (const cancelled of [false, true]) {
+    const s = setup();
+    const school = s.config.calendars[2]!;
+    school.kind = "school";
+    s.config.audienceRules = [{ title: "Private class", audience: "student", students: [s.config.members[0]!.id] }];
+    const event = seed(s, { calendarId: FAMILY_CAL });
+    const outcome = await call(s, "calendar_move", CALLA_ID, { event: wire("c1", event), calendar: school.label }, "allow-once", {
+      between() {
+        if (cancelled) seed(s, { id: event.id, calendarId: FAMILY_CAL, status: "cancelled" });
+        event.calendarId = school.id;
+        event.summary = "Private class";
+        event.etag = '"v2"';
+      },
+    });
+    assert.ok(outcome.approval);
+    assert.equal(outcome.text, NO_SUCH_EVENT);
+    assert.doesNotMatch(JSON.stringify(s.log.rows), /Private class/);
+    assert.deepEqual(s.gog.writes(), []);
+  }
+});
+
+test("a pending approval cannot outlive access to the source or destination calendar", async () => {
+  for (const tool of ["calendar_delete", "calendar_move", "calendar_create"]) {
+    const s = setup();
+    const school = s.config.calendars[2]!;
+    school.kind = "school";
+    const event = seed(s, { calendarId: tool === "calendar_move" ? FAMILY_CAL : school.id });
+    const params = tool === "calendar_delete" ? { event: wire("c2", event) }
+      : tool === "calendar_move" ? { event: wire("c1", event), calendar: school.label }
+      : { calendar: school.label, title: "Practice", start: event.start, end: event.end };
+    let reads = 0;
+    const result = await call(s, tool, CALLA_ID, params, "allow-once", { between() {
+      reads = s.gog.calls.length;
+      s.config.members[1] = { ...s.config.members[1]!, role: "guest" };
+    } });
+    assert.ok(result.approval, tool);
+    assert.equal(s.gog.calls.length, reads, tool);
+    assert.doesNotMatch(result.text!, /Dentist|Practice/);
+    assert.deepEqual(s.gog.writes(), []);
+  }
+});
+
+test("a direct write stamp must still have direct write permission at execution", async () => {
+  const s = setup();
+  const event = seed(s, { calendarId: FAMILY_CAL });
+  const result = await call(s, "calendar_delete", DONNIE_ID, { event: wire("c1", event) }, "allow-once", {
+    between() { s.config.members[0] = { ...s.config.members[0]!, role: "guest" }; },
+  });
+  assert.equal(result.approval, undefined);
+  assert.deepEqual(s.gog.calls, []);
+  assert.equal(event.status, "confirmed");
+});
+
+test("a repeated chat move checks the actual calendar and a retry does not move twice", async () => {
+  const s = setup();
+  const event = seed(s);
+  const caller = discord(DONNIE_ID, "calendar_move");
+  const move = (from: string, to: number) => call(s, "calendar_move", DONNIE_ID,
+    { event: wire(from, event), calendar: s.config.calendars[to]!.label }, "allow-once", { caller });
+  assert.equal((await move("c0", 1)).text, MOVED_FAMILY);
+  assert.equal((await move("c0", 1)).text, MOVED_FAMILY);
+  assert.equal(s.log.rows.length, 1);
+  await move("c1", 0);
+  assert.equal(event.calendarId, DONNIE_CAL);
+  assert.equal((await move("c0", 1)).text, MOVED_FAMILY);
+  assert.equal(event.calendarId, FAMILY_CAL);
+  assert.equal(s.gog.writes().length, 3);
+  assert.equal(s.log.rows.length, 3);
+  event.status = "cancelled";
+  assert.equal((await move("c0", 1)).text, NO_SUCH_EVENT);
+});
+
+test("changing between all-day and timed needs a new start before approval or execution", async () => {
+  for (const sender of [CALLA_ID, DONNIE_ID]) {
+    for (const [allDay, change] of [
+      [false, { allDay: true }], [false, { end: "2026-10-15" }],
+      [true, { allDay: false }], [true, { end: "2026-10-14T15:00Z" }],
+    ] as const) {
+      const s = setup();
+      const item = seed(s, { calendarId: FAMILY_CAL, ...(allDay ? { start: "2026-10-14", end: "2026-10-15" } : {}) });
+      const result = await call(s, "calendar_update", sender, { event: wire("c1", item), ...change });
+      assert.equal(result.approval, undefined);
+      assert.match((result.blocked ?? result.text)!, /start/i);
+      assert.deepEqual(s.gog.writes(), []);
+    }
+  }
+});
+
+test("an explicit start changes the time format and keeps both endpoints consistent", async () => {
+  const s = setup();
+  const item = seed(s, { calendarId: FAMILY_CAL });
+  const event = wire("c1", item);
+  await call(s, "calendar_update", CALLA_ID, { event, start: "2026-10-18" });
+  assert.deepEqual([item.start, item.end], ["2026-10-18", "2026-10-19"]);
+  await call(s, "calendar_update", CALLA_ID, { event, start: "2026-10-18T14:30Z" });
+  assert.deepEqual([item.start, item.end], ["2026-10-18T14:30:00.000Z", "2026-10-18T15:30:00.000Z"]);
+  assert.equal(s.gog.writes().length, 2);
+});
+
+test("only a dated occurrence can be used to change a repeating event", async () => {
+  for (const sender of [CALLA_ID, DONNIE_ID]) {
+    for (const [tool, params] of [
+      ["calendar_delete", { scope: "single" }],
+      ["calendar_update", { title: "New" }],
+      ["calendar_move", { calendar: "Family" }],
+    ] as const) {
+      const s = setup();
+      s.config.calendars[2]!.kind = "school";
+      const master = seed(s, { calendarId: CALLA_CAL, recurrence: ["RRULE:FREQ=WEEKLY"] });
+      const result = await call(s, tool, sender, { event: wire("c2", master), ...params });
+      assert.equal(result.approval, undefined);
+      assert.match((result.blocked ?? result.text)!, /occurrence/i);
+      assert.deepEqual(s.gog.writes(), []);
+    }
+  }
+});
+
+test("a non-repeating event cannot be approved for an entire series", async () => {
+  const s = setup();
+  const item = seed(s, { calendarId: FAMILY_CAL });
+  const result = await call(s, "calendar_delete", CALLA_ID, { event: wire("c1", item), scope: "all" });
+  assert.equal(result.approval, undefined);
+  assert.ok(result.blocked);
+  assert.deepEqual(s.gog.writes(), []);
+});
+
+function seriesFixture(s: Setup) {
+  const series = seed(s, {
+    calendarId: FAMILY_CAL, id: "practice", summary: "Old series", recurrence: ["RRULE:FREQ=WEEKLY"],
+    start: "2026-10-07T13:00Z", end: "2026-10-07T14:00Z",
+  });
+  const occurrence = seed(s, {
+    calendarId: FAMILY_CAL, summary: "New", recurringEventId: series.id, originalStart: "2026-10-14T13:00Z",
+  });
+  return { series, occurrence, event: wire("c1", occurrence) };
+}
+
+test("a matching exception cannot stand in for the series when approving, writing or retrying", async () => {
+  const s = setup();
+  const { event, series } = seriesFixture(s);
+  const caller = discord(CALLA_ID, "calendar_update");
+  const rename = () => call(s, "calendar_update", CALLA_ID, { event, scope: "all", title: "New" }, "allow-once", { caller });
+  const result = await rename();
+  assert.match(result.approval!.description, /title: Old series → New/);
+  assert.equal(series.summary, "New");
+  await rename();
+  assert.equal(s.gog.writes().length, 1);
+  series.summary = "Edited elsewhere";
+  series.etag = '"v3"';
+  await rename();
+  assert.equal(series.summary, "New");
+  assert.equal(s.gog.writes().length, 2);
+});
+
+test("a series edit during approval invalidates the decision even when the occurrence is unchanged", async () => {
+  for (const scope of ["all", "future"]) {
+    const s = setup();
+    const { event, series } = seriesFixture(s);
+    const result = await call(s, "calendar_delete", CALLA_ID, { event, scope }, "allow-once", {
+      between() { series.etag = '"v2"'; },
+    });
+    assert.ok(result.approval);
+    assert.match(result.text!, /waiting for approval/);
+    assert.deepEqual(s.gog.writes(), []);
+  }
+});
+
+test("a visible exception cannot reveal or change a restricted school series", async () => {
+  for (const scope of ["all", "future"]) {
+    const s = setup();
+    s.config.calendars[1]!.kind = "school";
+    const { event, series } = seriesFixture(s);
+    s.config.audienceRules = [{ title: series.summary, audience: "student", students: [s.config.members[0]!.id] }];
+    const result = await call(s, "calendar_delete", CALLA_ID, { event, scope });
+    assert.deepEqual(result, { blocked: NO_SUCH_EVENT });
+    assert.deepEqual(s.gog.writes(), []);
+    assert.deepEqual(s.log.rows, []);
+  }
+});
+
+test("long approvals keep the proposed start and end and the effective occurrence", async () => {
+  const s = setup();
+  const { event, series, occurrence } = seriesFixture(s);
+  for (const item of [series, occurrence]) {
+    item.summary = "Practice ".repeat(12);
+    item.location = "Hall ".repeat(20);
+    item.description = "Old notes ".repeat(10);
+  }
+  const approve = async (start: string) => {
+    const result = await call(s, "calendar_update", CALLA_ID, {
+      event, scope: "future", start, end: "2026-10-20T15:00Z", title: "New ".repeat(20),
+      location: "Room ".repeat(20), description: "Notes ".repeat(20),
+    }, "deny");
+    assert.match(result.approval!.title, /^This and future/);
+    const description = result.approval!.description;
+    assert.ok([...description].length <= 512);
+    assert.match(description, /2026-10-14T13:00/);
+    assert.match(description, /2026-10-20T15:00/);
+    return description;
+  };
+  const a = await approve("2026-10-20T12:30Z");
+  const b = await approve("2026-10-20T13:30Z");
+  assert.notEqual(a, b);
+  assert.match(a, /2026-10-20T12:30/);
+  assert.match(b, /2026-10-20T13:30/);
+});
+
+test("one cancelled occurrence cannot confirm a pending series deletion", async () => {
+  for (const scope of ["all", "future"]) {
+    const s = setup();
+    const { event, series, occurrence } = seriesFixture(s);
+    const result = await call(s, "calendar_delete", CALLA_ID, { event, scope }, "allow-once", {
+      between() { occurrence.status = "cancelled"; occurrence.etag = '"v2"'; },
+    });
+    assert.ok(result.approval);
+    assert.match(result.text!, /nothing changed/);
+    assert.equal(series.status, "confirmed");
+    assert.deepEqual(s.gog.writes(), []);
+    assert.deepEqual(s.log.rows, []);
+  }
+});
+
+test("a restored event can be deleted again in the same conversation", async () => {
+  const s = setup();
+  const item = seed(s, { calendarId: FAMILY_CAL });
+  const caller = discord(CALLA_ID, "calendar_delete");
+  const remove = () => call(s, "calendar_delete", CALLA_ID, { event: wire("c1", item) }, "allow-once", { caller });
+  await remove();
+  item.status = "confirmed";
+  item.etag = '"v3"';
+  item.summary = "Restored";
+  const result = await remove();
+  assert.match(result.approval!.title, /Restored/);
+  assert.match(result.text!, /Deleted \*\*Restored\*\*/);
+  assert.equal(item.status, "cancelled");
+  assert.equal(s.gog.writes().length, 2);
+  assert.equal(s.log.rows.length, 2);
+});
+
+test("a rescheduled exception does not establish the future schedule", async () => {
+  const s = setup();
+  const { event, occurrence, series } = seriesFixture(s);
+  occurrence.summary = series.summary;
+  occurrence.start = "2026-10-14T14:00Z";
+  occurrence.end = "2026-10-14T15:00Z";
+  const result = await call(s, "calendar_update", CALLA_ID, { event, scope: "future", start: occurrence.start });
+  assert.match(result.approval!.description, /13:00:00.000Z → 2026-10-14T14:00/);
+  assert.equal(s.gog.writes().length, 1);
+  assert.ok(s.gog.writes()[0]!.includes("--original-start=2026-10-14T13:00:00.000Z"));
+});
+
+test("replaying a committed approved update with the same stamp verifies the result once", async () => {
+  const s = setup();
+  const item = seed(s, { calendarId: FAMILY_CAL });
+  const toolName = "calendar_update";
+  const caller = discord(CALLA_ID, toolName);
+  const params = { event: wire("c1", item), title: "Practice" };
+  const hook = await s.hooks[0]!.handler({ toolName, params }, caller.hook);
+  assert.ok(hook?.requireApproval);
+  await hook.requireApproval.onResolution("allow-once");
+  const tool = s.tools.get(toolName)!(caller.tool);
+  const execute = async () => (await tool.execute("call-1", { ...params, ...hook.params })).content[0]!.text;
+  const first = await execute();
+  assert.equal(await execute(), first);
+  assert.equal(s.log.rows.length, 1);
+  item.summary = "Changed externally";
+  item.etag = '"v3"';
+  assert.match(await execute(), /waiting for approval/);
+  assert.equal(s.gog.writes().length, 1);
+});
+
+test("the two local starts at the fall clock change have distinct approvals", async () => {
+  const s = setup();
+  const event = wire("c1", seed(s, { calendarId: FAMILY_CAL }));
+  const ask = async (start: string) => (await call(s, "calendar_update", CALLA_ID, { event, start }, "deny")).approval!.description;
+  const early = await ask("2026-11-01T01:30-03:00");
+  const late = await ask("2026-11-01T01:30-04:00");
+  assert.notEqual(early, late);
+  assert.match(early, /04:30:00.000Z/);
+  assert.match(late, /05:30:00.000Z/);
 });
