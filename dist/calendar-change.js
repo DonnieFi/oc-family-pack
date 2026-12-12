@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import { STAMP_PARAM } from "./approval-stamp.js";
-import { APPROVAL_TIMEOUT_MS, APPROVAL_TITLE_MAX, approvalDescription, approvalTitle, approverPhrase, asker, bernieWhen, calendarPlace, clean, extraFields, factsFromHook, factsFromTool, failedLine, fit, logOutcome, notApprovedLine, reply, timedOutLine, moveApprovalDescription, withoutStamp, } from "./calendar-create.js";
-import { applyChange, changeBaseKey, checkKey, END_BEFORE_START, END_BEFORE_START_CHANGE, getEvent, normalizeChange, NOTHING_TO_CHANGE, requesterTag, requestKey, somethingWrongLine, submitChange, unreachableLine, } from "./calendar-write.js";
+import { APPROVAL_DESCRIPTION_MAX, APPROVAL_TIMEOUT_MS, APPROVAL_TITLE_MAX, approvalDescription, approvalTitle, approverPhrase, asker, bernieWhen, calendarPlace, clean, extraFields, factsFromHook, factsFromTool, failedLine, fit, logOutcome, notApprovedLine, reply, timedOutLine, moveApprovalDescription, withoutStamp, } from "./calendar-create.js";
+import { applyChange, changeBaseKey, checkKey, END_BEFORE_START, END_BEFORE_START_CHANGE, getEvent, schoolGuard, normalizeChange, NOTHING_TO_CHANGE, requesterTag, requestKey, somethingWrongLine, submitChange, unreachableLine, } from "./calendar-write.js";
 import { writeRequesterFromFacts } from "./requester.js";
 import { visibleCalendarIds, viewerForRequester } from "./visibility.js";
 import { gateWrite } from "./write-gate.js";
@@ -232,6 +232,9 @@ export function calendarChangeHook(deps, stamper) {
         catch {
             return { block: true, blockReason: unreachableLine(op, undefined) };
         }
+        const canRead = schoolGuard(deps.config, prepared.calendar, prepared.requester);
+        if (found.event && canRead && !canRead(found.event.title))
+            return { block: true, blockReason: NO_SUCH_EVENT };
         if (found.status !== "found")
             return { block: true, blockReason: found.event ? notFoundLine(clean(found.event.title), place) : NO_SUCH_EVENT };
         const name = clean(found.event.title);
@@ -241,8 +244,28 @@ export function calendarChangeHook(deps, stamper) {
             return { block: true, blockReason: somethingWrongLine(op, name) };
         const where = prepared.destination ? calendarPlace(deps.config.members, prepared.destination) : place;
         const when = bernieWhen(found.event, deps.config.timezone);
-        const movesTo = op === "update" && prepared.fields && timeChanges(prepared.fields) ? bernieWhen(applyChange(found.event, normalizeChange(prepared.fields)), deps.config.timezone) : undefined;
+        const changes = prepared.fields ? normalizeChange(prepared.fields) : {};
+        const nextEvent = applyChange(found.event, changes);
+        const movesTo = timeChanges(changes) ? bernieWhen(nextEvent, deps.config.timezone) : undefined;
         const { who, asked } = asker(prepared.requester);
+        const scope = prepared.series ?? (found.event.recurringEventId ? "single" : undefined);
+        const prefix = scope === "all" ? "Entire series · " : scope === "future" ? "This and future occurrences · " : scope === "single" ? "This occurrence only · " : "";
+        const details = [];
+        if (scope === "future")
+            details.push("From " + (found.event.originalStart ?? found.event.start) + ".");
+        if (changes.end !== undefined)
+            details.push(`End: ${found.event.end} → ${nextEvent.end}.`);
+        if (nextEvent.allDay !== found.event.allDay)
+            details.push(nextEvent.allDay ? "Make all-day." : "Make timed.");
+        for (const field of ["title", "location", "description"]) {
+            const next = changes[field];
+            if (next === undefined)
+                continue;
+            const summary = (value) => fit(clean(value ?? "") || "(empty)", 40);
+            details.push(`${field}: ${summary(found.event[field])} → ${summary(next)}.`);
+        }
+        const shortName = fit(name, 60);
+        const description = op === "move" ? moveApprovalDescription(asked, shortName, when, place, where) : approvalDescription(asked, shortName, when, place, movesTo);
         const beforeJson = JSON.stringify({
             summary: found.event.title,
             start: found.event.start,
@@ -253,8 +276,8 @@ export function calendarChangeHook(deps, stamper) {
         return {
             params: { ...params, [STAMP_PARAM]: stamper.stamp(prepared.base, "approved", event.toolName, { version, title: fit(clean(found.event.title), APPROVAL_TITLE_MAX) }) },
             requireApproval: {
-                title: approvalTitle(who, name, where, op),
-                description: op === "move" ? moveApprovalDescription(asked, name, when, place, where) : approvalDescription(asked, name, when, place, movesTo),
+                title: fit(prefix + approvalTitle(who, name, where, op), APPROVAL_TITLE_MAX),
+                description: fit([...details, description].join(" "), APPROVAL_DESCRIPTION_MAX),
                 severity: "info",
                 timeoutMs: APPROVAL_TIMEOUT_MS,
                 timeoutReason: timedOutLine(name, approverPhrase(deps.config.members), op),

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.3 — Unreleased
+
+- Limit reminder details to visible sources. Shared channels get a heads-up for private appointments. Skip ended events and honor quiet hours and leads up to seven days.
+- Require matching host identities for parent access. Recheck school restrictions before showing edit or cancellation details.
+- Show the requested series scope and changed fields in approvals. Reject nonexistent dates and timed writes without an offset.
+- Verify repeated chat edits against the current event while keeping page retries tied to each submission.
+- Keep unnamed appointments separate unless a provider ID or manual merge connects them.
+- Recheck remembered calendar matches when one copy moves beyond the 15-minute window.
+
 ## 0.4.2 — Unreleased
 
 - Combine exact parent appointment copies and tag both parents. Honor school audiences in labels, schedules, briefs and reminders.

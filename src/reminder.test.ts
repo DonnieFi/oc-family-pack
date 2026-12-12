@@ -69,3 +69,14 @@ test("the parent alert names the event and not an id", () => {
   assert.equal(reminderAlert("Dentist", "unknown").includes("evt"), false);
   assert.match(reminderAlert("x".repeat(200), "failed"), /no Discord id/);
 });
+
+test("quiet boundaries hold early polls, skip finished events and label ongoing ones", () => {
+  const owners = [{ profileId: "alex", displayName: "Alex" }];
+  const late = event(new Date(at("2026-10-14", 22.25)).toISOString(), owners);
+  assert.equal(dueReminders([late], at("2026-10-14", 22) - 30_000, TZ, [15], QUIET).length, 0);
+  const morning = at("2026-10-15", 7);
+  const ongoing = event(new Date(morning - 60_000).toISOString(), owners);
+  const due = dueReminders([late, ongoing], morning, TZ, [15], QUIET);
+  assert.equal(due.length, 1);
+  assert.match(reminderEmbed(due[0]!.event, due[0]!.minsUntil, TZ, []).description!, /Already started/);
+});

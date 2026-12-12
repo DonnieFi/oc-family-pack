@@ -145,3 +145,17 @@ test("edit controls require the roster parent role, not only operator.write", ()
   assert.equal(canEditFor(demo, alex), true);
   assert.equal(canEditFor(demo, riley), false);
 });
+
+test("a stale host login or profile cannot retain parent editing rights", () => {
+  const config = parseConfig({ accessMode: "lan", members: [
+    { id: "alex", name: "Alex", role: "parent", profileId: "alex", gatewayProfileId: "profile-alex" },
+    { id: "riley", name: "Riley", role: "kid", profileId: "riley", gatewayProfileId: "profile-riley" },
+  ] });
+  const edit = (authenticatedUserId: string, profileId: string) => canEditFor(config,
+    client({ authenticatedUserId, authenticatedUserProfile: { profileId }, connect: { scopes: ["operator.write"] } }));
+  assert.equal(edit("alex", "profile-alex"), true);
+  assert.equal(edit("unknown", "profile-alex"), false);
+  assert.equal(edit(" ", "profile-alex"), false);
+  assert.equal(edit("alex", "stale"), false);
+  assert.equal(edit("riley", "profile-alex"), false);
+});

@@ -69,12 +69,13 @@ export function reconcile(events, book = EMPTY_BOOK, parents) {
         const iCalUid = clip(event.google?.iCalUID);
         const seriesId = clip(event.google?.recurringEventId);
         const occurrence = clip(event.google?.originalStart);
+        const title = normalTitle(event.title);
         return {
             index,
             event,
             eventId,
             sourceKey: sourceKey(event.calendarKey, eventId),
-            titleKey: `${event.allDay ? "day" : "time"}:${normalTitle(event.title).replace(/[‐‑‒–—−]/gu, "-").replace(/[‘’]/gu, "'")}`,
+            titleKey: !title || title === "(no title)" ? "" : title.replace(/[‐‑‒–—−]/gu, "-").replace(/[‘’]/gu, "'"),
             startMs: event.allDay ? Date.parse(`${event.start}T00:00:00Z`) : Date.parse(event.start),
             ...(provider ? { providerKey: provider } : {}),
             ...(iCalUid ? { iCalUid } : {}),
@@ -163,7 +164,10 @@ export function reconcile(events, book = EMPTY_BOOK, parents) {
     const consistent = (values) => new Set(values.filter(Boolean)).size <= 1;
     // A remembered match is weaker than fresh evidence. Manual decisions were applied first.
     for (const group of byStored.values()) {
-        if (consistent(group.map(c => c.providerKey ?? "")) && consistent(group.map(venue)) &&
+        const starts = group.map(c => c.startMs);
+        if (group.every(c => c.titleKey && c.event.allDay === group[0].event.allDay) &&
+            Math.max(...starts) - Math.min(...starts) <= MERGE_WINDOW_MS &&
+            consistent(group.map(c => c.providerKey ?? "")) && consistent(group.map(venue)) &&
             consistent(group.map(c => c.event.start.slice(0, 10))) &&
             !group.some(c => parents?.has(c.event.calendarKey)))
             unionAll(group);
@@ -180,7 +184,7 @@ export function reconcile(events, book = EMPTY_BOOK, parents) {
             locations.set(root, linked);
             const { event } = copy;
             if (!parents.has(event.calendarKey) || event.allDay || copy.seriesId || copy.occurrence ||
-                !event.title.trim() || event.title === "(No title)" || !(Date.parse(event.end) > copy.startMs))
+                !copy.titleKey || !(Date.parse(event.end) > copy.startMs))
                 continue;
             const key = JSON.stringify([copy.titleKey, copy.startMs, Date.parse(event.end)]);
             const bucket = appointments.get(key) ?? [];
@@ -218,7 +222,7 @@ export function reconcile(events, book = EMPTY_BOOK, parents) {
                 return false;
             if (venue(copy) && open.locations.size && !open.locations.has(venue(copy)))
                 return false;
-            if (copy.event.allDay !== open.allDay || open.titleKey !== copy.titleKey)
+            if (!copy.titleKey || copy.event.allDay !== open.allDay || open.titleKey !== copy.titleKey)
                 return false;
             if (copy.event.allDay)
                 return copy.event.start === open.earliestDate;

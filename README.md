@@ -6,10 +6,10 @@
 
 **The household week in the [OpenClaw](https://github.com/openclaw/openclaw) Control UI: calendars, the day's weather, and chat with the household agent.**
 
-0.4.2 preview · Household chat, invite-only session sharing and guided Caddy installation.
+0.4.3 preview · Shared parent appointments, safer calendar matching and guided Caddy installation.
 
 [![Version](https://img.shields.io/github/package-json/v/DonnieFi/oc-family-pack?label=version&color=e08a3a)](package.json)
-[![Status](https://img.shields.io/badge/status-0.4.2-orange)](CHANGELOG.md)
+[![Status](https://img.shields.io/badge/status-0.4.3-orange)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/github/license/DonnieFi/oc-family-pack?color=4ea674)](LICENSE)
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-%E2%89%A5%202026.11.3-ff5c5c)](https://docs.openclaw.ai/plugins/feature-plugins)
 [![Plugin type](https://img.shields.io/badge/plugin-feature-14b8a6)](https://docs.openclaw.ai/plugins/feature-plugins)
@@ -170,7 +170,7 @@ Set `demo: true` to show a synthetic week before you connect a calendar. Demo do
 
 Set `garbageIcsUrl` to your city's waste collection calendar, an `.ics` link such as a ReCollect feed (for a `webcal://` link, use `https://` instead). This is optional. The `garbage_schedule` tool then lists curbside pickups for today through the next 14 days. The feed is read at most once a week. If it is down, the last copy is used until the Gateway restarts.
 
-Briefs and reminders use a channel you name. Each key in `channels` is a short name you choose. The value is that Discord channel's id. `summaryChannel` must be one of those keys. Daily and weekly briefs post only when it is set. A channel key cannot equal a member id, so delivery rows always name one namespace.
+Channel reminders show details from shared calendars only. Private appointments get a simple heads-up. Quiet hours hold reminders until the window ends and finished events are skipped. Briefs and reminders use a channel you name. Each key in `channels` is a short name you choose. The value is that Discord channel's id. `summaryChannel` must be one of those keys. Daily and weekly briefs post only when it is set. A channel key cannot equal a member id, so delivery rows always name one namespace.
 
 A calendar `key` is optional. Set one (`c` plus up to seven letters or digits) before you reorder the calendar list; the key is the wire id tools and pages use, so a pinned key survives reordering. Labels must be unique. `discordAccount` names the `channels.discord.accounts` entry the family uses; omit it for the host default.
 
@@ -206,7 +206,9 @@ The page also shows the latest delivery as one sentence, for example "Daily brie
 
 The page and chat share one write path. From the page, a change needs `operator.write`. In solo mode the shared owner has it. In LAN mode the parent role has it and the kid role does not. Without it the page says "This page is view-only for you, so I didn't change anything."
 
-In Discord, a kid can change their own personal calendar. A change to a shared calendar or a school calendar waits for a parent. A calendar the kid cannot read is refused before an approval, so ask a parent to make that change. Chat that is not Discord does not know which person is asking, so a change from there is refused unless the shared owner is asking. Use Discord or the Family page. You can still ask what is on from Control UI chat.
+In Discord, a kid can change their own personal calendar. A change to a shared calendar or a school calendar waits for a parent. A calendar the kid cannot read is refused before an approval, so ask a parent to make that change. Ordinary non-owner chat outside Discord can request a shared-calendar change for parent approval. Private calendars stay hidden. Voice cannot request changes. Use Discord or the Family page. You can still ask what is on from Control UI chat.
+
+For timed writes, supply a valid date and a time with an explicit UTC offset or `Z`. All-day events use calendar dates. Before approving a recurring change, check whether it applies to one occurrence, this and future occurrences, or the entire series.
 
 Undo is not available. A change that already went through is not undone from the page or from chat.
 
@@ -226,7 +228,7 @@ Use `alsoAllow`, not `allow`. Without a profile, `tools.allow: ["oc-family-pack"
 
 The daily brief posts at 07:00 in the household time zone. The send window runs until noon. If the Gateway is down at 07:00 and back before noon, that brief still goes out once. After noon it does not. The weekly brief posts Sunday at 20:00 (8:00 PM) for the coming week, and the window runs until Monday noon. Both post to the Discord summary channel, and only when `summaryChannel` is set.
 
-Reminders use the lead times you set, 15 minutes if you set none. Quiet hours default to 22:00–07:00. A reminder that comes due during quiet hours waits, and is sent in the hour after quiet hours end. All-day events are not reminders.
+Reminders use the lead times you set, 15 minutes if you set none, up to seven days. Quiet hours default to 22:00–07:00. A reminder due during quiet hours waits until the first hour after quiet hours end. Finished events are skipped. All-day events are not reminders.
 
 Each person has a mode: `dm`, `channel`, or `off`. Omitted means `off`, even when they have a `discordId`; DMs are opt-in. People edits the default and shows any active chat preference. The latest `set_reminder_mode` choice takes precedence across restarts. Change it in chat, including when turning delivery off. `dm` is a Discord direct message. `channel` mentions them in the summary channel, so that channel has to be set. `off` sends nothing. A person can change their own mode; changing someone else's needs a parent.
 
@@ -333,6 +335,7 @@ npm install
 npm run build      # backend and Control UI bundle
 npm run validate   # manifest and schema
 npm test           # includes a temporary Gateway for Discord delivery
+PBT_SEED=43 node --import ./scripts/css-test-register.ts src/identity.test.ts  # replay Tear calendar checks
 npm run check      # typecheck, script typecheck, tests, validate, build --check, dist staleness, and the store-worker check
 ```
 

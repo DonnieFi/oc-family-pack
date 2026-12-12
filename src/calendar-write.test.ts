@@ -1031,7 +1031,7 @@ test("each op logs its exact key set, and event_id is always set", async () => {
   });
 });
 
-test("the same change twice is one gog write and one row; the retry answers from the log without asking gog", async () => {
+test("the same change twice is one gog write and one row; the retry checks the current event", async () => {
   await withStore(async ({ stateDir, store }) => {
     const gog = fakeGog();
     const event = seed(gog);
@@ -1043,7 +1043,7 @@ test("the same change twice is one gog write and one row; the retry answers from
     assert.equal(second.status, "existing");
     assert.deepEqual(second.before, first.before);
     assert.deepEqual(second.after, first.after);
-    assert.equal(gog.calls.length, calls);
+    assert.equal(gog.calls.length, calls + 1);
     assert.equal(jsonRows(stateDir).length, 1);
   });
 });
@@ -1275,5 +1275,43 @@ test("two page submits of the same change are two requests: the second finds it 
     assert.equal(rows.length, 2);
     assert.notEqual(rows[0]?.key, rows[1]?.key);
     assert.equal(gog.writes().length, 1);
+  });
+});
+
+test("a deliberate return to a previous title commits again in the same session", async () => {
+  await withStore(async ({ stateDir, store }) => {
+    const gog = fakeGog();
+    const event = seed(gog);
+    const request = change("update", event.id);
+    for (const title of ["First", "Second", "First"]) {
+      const result = done(await changeEvent(deps(gog, store), { ...request, fields: { title } }));
+      assert.equal(result.status, "changed");
+      assert.equal(result.after.title, title);
+    }
+    assert.equal(jsonRows(stateDir).length, 3);
+  });
+});
+
+test("timed writes require offsets and real calendar dates", () => {
+  for (const start of ["2026-12-12T09:00", "2026-02-30T09:00Z", "2026-02-29T13:00+01:00", "2026-01-01T24:00Z"]) {
+    assert.throws(() => normalizeChange({ start }));
+    assert.throws(() => normalizeCreate({ title: "Practice", start, end: "2027-01-01T09:00Z" }));
+  }
+  assert.equal(normalizeChange({ start: "2028-02-29T09:00-04:00" }).start, "2028-02-29T13:00:00.000Z");
+  assert.equal(normalizeChange({ start: "2028-02-29", allDay: true }).start, "2028-02-29");
+});
+
+test("replaying an earlier page request cannot undo a later edit", async () => {
+  await withStore(async ({ store }) => {
+    const gog = fakeGog();
+    const event = seed(gog);
+    const submit = (title: string) => ({ ...pageSubmit({ connId: "p", scopes: PARENT_SCOPES }),
+      op: "update" as const, calendar: FAMILY, eventId: event.id, fields: { title } });
+    const first = submit("First");
+    const deps = submitDeps(gog, store);
+    await submitChange(deps, first);
+    await submitChange(deps, submit("Second"));
+    assert.equal(done(await submitChange(deps, first)).status, "existing");
+    assert.equal(gog.writes().length, 2);
   });
 });

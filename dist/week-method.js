@@ -37,7 +37,7 @@ export function viewerOf(client, accessMode) {
     // no username, and the smoke proves that.
     if (client?.authenticatedUserId !== undefined) {
         const username = client.authenticatedUserId.trim().toLowerCase() || undefined;
-        return gatewayProfileId === undefined ? { kind: "person", username } : { kind: "person", username, gatewayProfileId };
+        return gatewayProfileId === undefined || !username ? { kind: "person", username } : { kind: "person", username, gatewayProfileId };
     }
     // A token, password, or device token has no proxy username. This host still
     // attaches its gateway-owner profile to that session. The profile is not a

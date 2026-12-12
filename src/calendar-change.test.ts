@@ -282,9 +282,9 @@ test("a kid's change waits for a parent: the approval names the event and when i
   assert.equal(denied.approval?.description, "Calla asked on Discord. Dentist, Wednesday October 14 at 10:00 AM, on the Family calendar.");
   const timedOut = await call(s, "calendar_update", CALLA_ID, { event: wire("c1", event), title: "Dentist (Calla)" }, "timeout");
   assert.equal(timedOut.blocked, "Nobody answered in 10 minutes, so I didn't change **Dentist**. Ask again when Donnie is around.");
-  assert.equal(timedOut.approval?.description, "Calla asked on Discord. Dentist, Wednesday October 14 at 10:00 AM, on the Family calendar.", "a new name only: no new time");
+  assert.match(timedOut.approval!.description, /title: Dentist → Dentist \(Calla\)/);
   const placeOnly = await call(s, "calendar_update", CALLA_ID, { event: wire("c1", event), location: "Main St" }, "deny");
-  assert.equal(placeOnly.approval?.description, "Calla asked on Discord. Dentist, Wednesday October 14 at 10:00 AM, on the Family calendar.");
+  assert.match(placeOnly.approval!.description, /location: .* → Main St/);
   const later = await call(s, "calendar_update", CALLA_ID, { event: wire("c1", event), start: "2026-10-15T14:00:00-03:00" }, "deny");
   assert.equal(later.approval?.description, "Calla asked on Discord. Dentist, Wednesday October 14 at 10:00 AM, on the Family calendar. It would move to Thursday October 15 at 2:00 PM.");
   assert.deepEqual(s.log.rows.map((row) => [row.op, row.status, row.eventId, JSON.parse(row.beforeJson ?? "{}").summary]), [
@@ -845,4 +845,39 @@ test("owner-flagged voice cannot inspect a private event or request a shared cha
     }
   }
   assert.deepEqual(s.gog.calls, []);
+});
+
+test("approvals distinguish one occurrence, future occurrences and the whole series", async () => {
+  const s = setup();
+  const event = seed(s, { calendarId: FAMILY_CAL, recurringEventId: "series", summary: "Practice ".repeat(50) });
+  for (const [scope, prefix] of [["single", "This occurrence only"], ["future", "This and future"], ["all", "Entire series"]] as const) {
+    const { approval } = await call(s, "calendar_delete", CALLA_ID, { event: wire("c1", event), scope }, "deny");
+    assert.ok(approval && approval.title.startsWith(prefix));
+    assert.ok([...approval.title].length <= 80);
+    if (scope === "future") assert.match(approval.description, /2026-10-14/);
+  }
+});
+
+test("a stale school reference cannot disclose a restricted title in an approval or refusal", async () => {
+  const s = setup();
+  s.config.calendars[1]!.kind = "school";
+  s.config.audienceRules = [{ title: "Art & Music", audience: "student", students: ["donnie"] }];
+  const event = seed(s, { calendarId: FAMILY_CAL });
+  const params = { event: wire("c1", event), title: "Practice" };
+  assert.ok((await call(s, "calendar_update", CALLA_ID, params, "deny")).approval);
+  event.summary = "Art &amp; Music";
+  for (const status of ["confirmed", "cancelled"]) {
+    event.status = status;
+    const result = await call(s, "calendar_update", CALLA_ID, params, "timeout");
+    assert.ok(result.blocked);
+    assert.equal(result.approval, undefined);
+    assert.doesNotMatch(JSON.stringify(result), /Music/);
+  }
+});
+
+test("an end-only edit shows the proposed end in the approval", async () => {
+  const s = setup();
+  const event = seed(s, { calendarId: FAMILY_CAL });
+  const { approval } = await call(s, "calendar_update", CALLA_ID, { event: wire("c1", event), end: "2026-10-14T15:00Z" }, "deny");
+  assert.match(approval!.description, /14:00:00.000Z → 2026-10-14T15:00:00.000Z/);
 });

@@ -19,7 +19,7 @@ Optional [Caddy resets](HOUSEHOLD-LAN.md#optional-reset-a-proxy-password-from-pe
 
 - **The operator's config.** `gogPath`, `garbageIcsUrl`, the roster, and the channel keys come from Gateway config. Whoever can edit that config can point `gogPath` at any binary, and the Gateway runs it. Protect the config file the same way you protect the Gateway.
 - **The Gateway's sign-in.** The Family page matches a host-attested OpenClaw Multiplayer profile (`gatewayProfileId`) or, in LAN mode, the trusted-proxy username (`profileId`). If both are present and disagree, the viewer falls back to guest. A member id sent by the browser is never treated as identity.
-- **Discord sender ids.** In chat, who's asking comes from the host's verified Discord sender. Other ordinary chat changes wait for a parent.
+- **Discord sender ids.** In chat, who's asking comes from the host's verified Discord sender. Ordinary non-owner chat outside Discord can request a shared-calendar change for parent approval. It cannot read private calendars or approve its own request.
 - **Voice.** Only a Gateway-bound Home Assistant user can receive member calendar reads. Speaker labels grant no access. Voice cannot request calendar changes, contacts or reminder preferences.
 
 ## Calendar changes and the approval stamp

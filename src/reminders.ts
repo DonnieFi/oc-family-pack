@@ -1,4 +1,6 @@
-import { eventPeople } from "./audience.ts";
+import { eventParticipants } from "./participants.ts";
+import { visibleCalendarIds } from "./visibility.ts";
+import { eventPeople, inAudience } from "./audience.ts";
 import { deliveryRow, pollDelivery, type Deliver } from "./delivery.ts";
 import { Type } from "typebox";
 import { DEMO_CALENDARS, DEMO_MEMBERS } from "./demo.ts";
@@ -6,13 +8,13 @@ import type { DeliveryOutcome } from "./discord-delivery.ts";
 import { dedupEvents, memoryOf } from "./identity.ts";
 import { mergeGroup } from "./merge.ts";
 import { alertDeliveryFailure } from "./briefs.ts";
-import { dueReminders, reminderAlert, reminderKey, reminderMessage, type QuietHours, type ReminderEvent, type ReminderMode } from "./reminder.ts";
+import { REMINDER_TICK_MS, dueReminders, reminderAlert, reminderKey, reminderMessage, type QuietHours, type ReminderEvent, type ReminderMode } from "./reminder.ts";
 import { requesterFromFacts, type CallFacts, type Requester } from "./requester.ts";
 import { resolveMemberReference } from "./person.ts";
 import { readEvents, type ReadEvent } from "./schedule.ts";
 import type { FamilyStore } from "./store.ts";
 import type { CalendarStateOf, Config, MemberConfig } from "./types.ts";
-import { addDays, localDate } from "./week.ts";
+import { localDate } from "./week.ts";
 
 type Store = Pick<FamilyStore, "appendDeliveryLog" | "appendReminderMode" | "deliveryDone" | "deliveryStreakStart" | "reminderModes">;
 
@@ -47,31 +49,37 @@ async function reminderEvents(deps: ReminderDeps, now: number): Promise<Reminder
   const members = roster(config);
   const calendars = config.demo ? DEMO_CALENDARS : config.calendars;
   const start = localDate(now - 24 * 60 * 60_000, timezone);
-  const end = addDays(localDate(now, timezone), 2);
+  const end = localDate(now + Math.max(...leadsOf(config)) * 60_000 + REMINDER_TICK_MS, timezone);
   const read = await (deps.readCalendars ?? ((cfg, span) => readEvents(cfg, calendars, span)))(config, { range: { start, end, timezone } });
   if (read.status !== "ok") return undefined;
   const byKey = new Map(calendars.map((calendar) => [calendar.key, calendar]));
-  const names = new Map(members.map((member) => [member.id, member.displayName]));
+  const visibility = new Map(members.map(member => [member.id,
+    visibleCalendarIds({ members: [...members], calendars: [...calendars] }, { kind: "member", id: member.id })]));
   const deduped = await dedupEvents(
     read.data.filter((event) => !event.allDay && byKey.has(event.calendarKey)),
     memoryOf(deps.store()), calendars, members,
   );
-  return deduped.groups.map((group) => {
-    const event = mergeGroup(group.copies);
-    const { ownerIds, participantIds } = eventPeople(group.copies, byKey, members, config);
-    const owners = [...ownerIds, ...participantIds].map((id) => ({ profileId: id, displayName: names.get(id)! }));
-    const updated = group.copies.map((copy) => copy.google?.updated).filter((value): value is string => value !== undefined).sort().at(-1) ?? "";
-    const legacyIds = group.legacyIds.filter((id) => id !== event.id);
-    return {
-      id: event.id,
-      title: event.title,
-      start: event.start,
-      end: event.end,
-      updated,
-      owners,
-      ...(legacyIds.length > 0 ? { legacyIds } : {}),
-      ...(event.location === undefined ? {} : { location: event.location }),
-    };
+  return deduped.groups.flatMap(({ copies, legacyIds }) => {
+    // Keep the household delivery key, but never render from the household union.
+    const id = copies[0]!.id;
+    const updated = copies.flatMap(copy => copy.google?.updated ?? []).sort().at(-1) ?? "";
+    const { ownerIds, participantIds } = eventPeople(copies, byKey, members, config);
+    return members.flatMap(member => {
+      if (!ownerIds.includes(member.id) && !participantIds.includes(member.id)) return [];
+      const child = member.role === "kid" ? member.id : undefined;
+      const allowed = copies.filter(copy => inAudience(copy, byKey, members, config, child));
+      const shown = allowed.filter(copy => visibility.get(member.id)!.has(byKey.get(copy.calendarKey)!.id));
+      const used = shown.length || !child ? shown : allowed.filter(copy =>
+        eventParticipants(copy, members, config.participantOverrides).ids.includes(child));
+      if (!used.length) return [];
+      const event = mergeGroup(used);
+      const shared = used.filter(copy => byKey.get(copy.calendarKey)?.kind === "shared");
+      return [{ id, updated, legacyIds: legacyIds.filter(old => old !== id),
+        title: event.title, start: event.start, end: event.end,
+        ...(event.location === undefined ? {} : { location: event.location }),
+        ...(shared.length ? { shared: mergeGroup(shared) } : {}),
+        owners: [{ profileId: member.id, displayName: member.displayName }] }];
+    });
   });
 }
 
@@ -109,7 +117,11 @@ export async function reminderTick(deps: ReminderDeps, now: number): Promise<voi
     } else if (mode === "channel" && channel !== undefined) {
       const discordId = member?.discordId;
       const mention = discordId ? `<@${discordId}>` : due.displayName;
-      outcome = await deps.deliver({ channel }, [reminderMessage(due.event, due.minsUntil, deps.config.timezone, who(due.event), mention)], due.key);
+      const shared = due.event.shared;
+      const message = shared
+        ? reminderMessage({ ...shared, owners: [], updated: "", id: due.event.id }, Math.floor((Date.parse(shared.start) - now) / 60_000), deps.config.timezone, [], mention)
+        : { text: `${mention} — heads up!` };
+      outcome = await deps.deliver({ channel }, [message], due.key);
       target = channel;
     } else {
       outcome = await deps.deliver({ member: due.profileId }, [reminderMessage(due.event, due.minsUntil, deps.config.timezone, who(due.event))], due.key);
@@ -119,7 +131,7 @@ export async function reminderTick(deps: ReminderDeps, now: number): Promise<voi
     await store.appendDeliveryLog(row);
     if (row.status !== "sent") {
       deps.log(`oc-family-pack: reminder logged ${row.status} (${row.errorKind})`);
-      await alertDeliveryFailure({ config: deps.config, deliver: deps.deliver }, store, "reminder", target, (status) => reminderAlert(due.event.title, status));
+      await alertDeliveryFailure({ config: deps.config, deliver: deps.deliver }, store, "reminder", target, (status) => reminderAlert("Calendar reminder", status));
     }
   }
 }

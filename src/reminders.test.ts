@@ -271,3 +271,66 @@ test("two parent entries remind each parent once without tagging a sibling", asy
   await reminderTick(deps, at("2026-10-14",9.75));
   assert.deepEqual(calls.map(c=>c.target), [{member:"alex"},{member:"sam"}]);
 });
+
+test("a DM uses only the recipient's permitted copy in either source order", async () => {
+  for (const reverse of [false, true]) {
+    const store = await freshStore();
+    const { deps } = rig(store);
+    const members = CONFIG.members.map(m => m.id === "riley" ? { ...m, reminders: "dm" as const } : m);
+    const calendars = [
+      { ...CONFIG.calendars[0]!, kind: "school" as const, owners: ["jordan", "riley"] },
+      { ...CONFIG.calendars[0]!, id: "personal", key: "c1", owners: ["riley"] },
+    ];
+    const google = { ...EVENT.google!, iCalUID: "workshop" };
+    const data = [{ ...EVENT, google, title: "Workshop", location: "Studio" },
+      { ...EVENT, google, id: "c1/busy", calendarKey: "c1", title: "Busy" }];
+    if (reverse) data.reverse();
+    const sent: DiscordMessage[] = [];
+    const config = { ...CONFIG, members, calendars, audienceRules: [
+      { title: "Workshop", audience: "student" as const, students: ["jordan"] },
+    ] };
+    await reminderTick({ ...deps, config, readCalendars: async () => ({ status: "ok", data, warnings: [] }),
+      deliver: async (_, messages) => { sent.push(...messages); return SENT; } }, Date.parse(START) - 900_000);
+    assert.equal(sent.length, 1);
+    assert.match(JSON.stringify(sent), /Busy/);
+    assert.doesNotMatch(JSON.stringify(sent), /Workshop|Studio|Jordan/);
+  }
+});
+
+test("a guest loses private reminders and a shared destination gets no private details", async () => {
+  const { deps } = rig(await freshStore());
+  const members = CONFIG.members.map(m => m.id === "alex" ? { ...m, role: "guest" as const } : m);
+  const sent: DiscordMessage[] = [];
+  await reminderTick({ ...deps, config: { ...CONFIG, members }, deliver: async (target, messages) => {
+    assert.deepEqual(target, { channel: "family" });
+    sent.push(...messages);
+    return SENT;
+  } }, Date.parse(START) - 900_000);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.embed, undefined);
+  assert.doesNotMatch(JSON.stringify(sent), /Dentist|Alex/);
+});
+
+test("a seven-day lead covers the local event date across a clock change", async () => {
+  const { deps, calls } = rig(await freshStore());
+  const start = at("2026-11-04", 10);
+  const now = start - 10_080 * 60_000;
+  const event = { ...EVENT, start: new Date(start).toISOString(), end: new Date(start + 60_000).toISOString() };
+  const tick = () => reminderTick({ ...deps, config: { ...CONFIG, reminderLeadMinutes: [15, 10_080] },
+    readCalendars: async (_, { range }) => {
+      assert.equal(range.end, "2026-11-04");
+      return { status: "ok", data: [event], warnings: [] };
+    } }, now);
+  await tick();
+  await tick();
+  assert.equal(calls.length, 2);
+});
+
+test("a confirmed participant can receive a DM for an otherwise hidden calendar", async () => {
+  const { deps, calls } = rig(await freshStore());
+  deps.config = { ...CONFIG, calendars: [{ ...CONFIG.calendars[0]!, owners: ["jordan"] }],
+    members: CONFIG.members.map(m => m.id === "riley" ? { ...m, reminders: "dm" } : m),
+    participantOverrides: [{ calendarKey: "c0", eventId: "evt-1", memberId: "riley", decision: "confirm" }] };
+  await reminderTick(deps, Date.parse(START) - 900_000);
+  assert.deepEqual(calls.map(c => c.target), [{ member: "riley" }]);
+});

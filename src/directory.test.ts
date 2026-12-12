@@ -277,7 +277,7 @@ test("devices keep an explicit id, reject a second copy of a MAC, and store a re
   );
 });
 
-test("a gateway profile id matches only the host profile, and a login remains the fallback", () => {
+test("configured host identities must agree when both are supplied", () => {
   const config = parseConfig({
     members: [
       { id: "person-alex", profileId: "alex", gatewayProfileId: "profile-alex", name: "Alex", role: "parent" },
@@ -290,8 +290,11 @@ test("a gateway profile id matches only the host profile, and a login remains th
   });
   assert.deepEqual(
     [...visibleCalendarIds(config, { kind: "person", username: "someone-else", gatewayProfileId: "profile-alex" })].sort(),
-    ["alex", "family"],
+    ["family"],
   );
+  for (const [username, gatewayProfileId, count] of [
+    ["alex", "stale", 1], ["alex", "profile-alex", 2], [undefined, "profile-alex", 2],
+  ] as const) assert.equal(visibleCalendarIds(config, { kind: "person", username, gatewayProfileId }).size, count);
   assert.deepEqual([...visibleCalendarIds(config, { kind: "person", username: "alex" })].sort(), ["alex", "family"]);
   assert.deepEqual([...visibleCalendarIds(config, { kind: "person", username: "person-alex" })], ["family"]);
   assert.deepEqual([...visibleCalendarIds(config, { kind: "person", username: "alex@example.com" })], ["family"]);

@@ -1,3 +1,4 @@
+import { checkProperty, gen } from "@anomaly/tear/pbt";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolveWireId } from "./calendar-change.ts";
@@ -221,4 +222,38 @@ test("an import cannot bridge incompatible venues before both parent copies have
   for (const order of [copies,[...copies].reverse()]) {
     assert.equal(reconcile(order,undefined,parents).groups.length,2);
   }
+});
+
+const tear = { seed: 43, maxRuns: 256, testCommand: "node --import ./scripts/css-test-register.ts src/identity.test.ts" };
+const parentKeys = new Map([["c0", "alex"], ["c1", "sam"]]);
+
+test("Tear keeps unnamed appointments separate without provider evidence", (t) => {
+  checkProperty({ ...tear, testId: t.name }, gen.constantFrom("", "  ", "(No title)", " (NO TITLE) "), gen.bool(), gen.bool(),
+    (title, personal, reverse) => {
+      const pair = [event("a", "c0", title, at), event("b", "c1", title, at)];
+      if (reverse) pair.reverse();
+      assert.equal(reconcile(pair, undefined, personal ? parentKeys : undefined).groups.length, 2);
+    });
+});
+
+test("Tear rechecks the time window when a remembered import moves", (t) => {
+  checkProperty({ ...tear, testId: t.name }, gen.int({ min: 0, max: 180 }), gen.bool(), (minutes, reverse) => {
+    const a = event("a", "c0", "Practice", at);
+    const b = event("b", "c1", "Practice", at);
+    const { patch } = reconcile([a, b]);
+    const pair = [a, { ...b, start: later(minutes), end: later(minutes + 60) }];
+    if (reverse) pair.reverse();
+    assert.equal(reconcile(pair, { ...patch, overrides: [] }).groups.length, minutes <= 15 ? 1 : 2);
+  });
+});
+
+test("Tear combines matching parent copies only when venues agree", (t) => {
+  const venue = gen.constantFrom("", "Pool", " pool ", "Gym");
+  checkProperty({ ...tear, testId: t.name }, venue, venue, gen.bool(), (left, right, reverse) => {
+    const pair = [event("a", "c0", "Swim", at, { iCalUID: "one" }, { location: left }),
+      event("b", "c1", "Swim", at, { iCalUID: "two" }, { location: right })];
+    if (reverse) pair.reverse();
+    const conflict = left && right && left.trim().toLowerCase() !== right.trim().toLowerCase();
+    assert.equal(reconcile(pair, undefined, parentKeys).groups.length, conflict ? 2 : 1);
+  });
 });

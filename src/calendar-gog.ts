@@ -90,6 +90,10 @@ function readTime(value: unknown): { at: string; allDay: boolean } | undefined {
   return undefined;
 }
 
+export function calendarTitle(value: unknown): string {
+  return clip(unescapeHtml(nonEmpty(value) ?? "(No title)"), TITLE_MAX);
+}
+
 function nonEmpty(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
@@ -203,7 +207,7 @@ export function parseGogEvents(raw: unknown, calendar: CalendarConfig): GogEvent
     seen.add(id);
     const event: GogEvent = {
       id,
-      title: clip(unescapeHtml(nonEmpty(item.summary) ?? "(No title)"), TITLE_MAX),
+      title: calendarTitle(item.summary),
       start: start.at,
       end: endAt,
       allDay: start.allDay,

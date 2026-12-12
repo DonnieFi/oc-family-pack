@@ -1,6 +1,7 @@
+import { narrowedAudience } from "./audience.ts";
 import { createHash } from "node:crypto";
 import type { FeatureInvocationContext } from "openclaw/plugin-sdk/feature-plugin";
-import { clearCalendarCache, type RunGog } from "./calendar-gog.ts";
+import { calendarTitle, clearCalendarCache, type RunGog } from "./calendar-gog.ts";
 import { resolveWriteRequester, type Requester } from "./requester.ts";
 import type { FamilyStore, WriteLogRow } from "./store.ts";
 import type { CalendarConfig, Config } from "./types.ts";
@@ -119,7 +120,8 @@ function normalizeTime(value: string, allDay: boolean): string {
     return text;
   }
   const time = Date.parse(text);
-  if (parseDate(text) !== undefined || !Number.isFinite(time)) {
+  if (!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.test(text) ||
+      parseDate(text.slice(0, 10)) === undefined || !Number.isFinite(time)) {
     throw new Error(`oc-family-pack: a timed write needs a date and time, got ${JSON.stringify(text)}`);
   }
   return new Date(time).toISOString();
@@ -350,7 +352,17 @@ export type SeriesScope = "single" | "future" | "all";
 
 export type ChangeFields = { title?: string; start?: string; end?: string; allDay?: boolean; location?: string; description?: string };
 
+export function schoolGuard(config: Pick<Config, "members" | "audienceRules">, calendar: CalendarConfig, requester: Requester) {
+  if (calendar.kind !== "school" || requester.from !== "discord" || requester.member?.role !== "kid") return undefined;
+  const id = requester.member.id;
+  const calendars = new Map([[calendar.key, calendar]]);
+  return (title: string) => Boolean(title.trim()) &&
+    (narrowedAudience({ calendarKey: calendar.key, title: calendarTitle(title) }, calendars, config.members, config.audienceRules)?.includes(id) ?? true);
+}
+
 export type ChangeRequest = {
+  perSubmit?: boolean;
+  canRead?: ((title: string) => boolean) | undefined;
   /** From `requesterTag`. */
   requester: string;
   /** From `writeScope`. */
@@ -548,7 +560,7 @@ function fieldsFromLog(logged: Record<string, unknown>): EventFields | undefined
 
 /**
  * Updates, moves or deletes one event at most once per request, under the base key's lock:
- * 1. a committed row for the request key is the answer, with no gog call;
+ * 1. recheck committed updates against the current event before treating them as retries;
  * 2. the event is read; a 404 is not found and writes no row (for a move, the destination
  *    is checked first, in case the move already happened);
  * 3. a deleted or cancelled event is not found and writes no row, except for a delete a parent
@@ -582,31 +594,40 @@ export async function changeEvent(deps: WriteDeps, request: ChangeRequest): Prom
     }
   }
   const base = changeBaseKey(request);
-  const key = requestKey(base, 0);
+  let key = requestKey(base, 0);
   const row: LoggedRow = { requestKey: key, baseKey: base, requester: request.requester, op: request.op, calendarId: request.calendarId, eventId: request.eventId };
   return withKeyLock(base, async (): Promise<ChangeResult> => {
     let committed: Awaited<ReturnType<WriteLog["committedWrite"]>>;
+    const verifyUpdate = request.op === "update" && !request.perSubmit;
+    let priorKey = key;
     try {
-      committed = await deps.log.committedWrite(key);
+      if (verifyUpdate) {
+        const count = await deps.log.countCommittedWrites(base);
+        if (count > 0) {
+          priorKey = requestKey(base, count - 1);
+          row.requestKey = key = requestKey(base, count);
+        }
+      }
+      committed = await deps.log.committedWrite(priorKey);
     } catch {
       await logFailed(deps, row);
-      // Only for the event's name in the line; gog writes nothing.
+      if (request.canRead) return { status: "failed", reason: "store" };
       const title = await getEvent(deps, request.calendarId, request.eventId).then(
-        (found) => found.event?.title,
-        () => undefined,
-      );
+        (found) => found.event?.title, () => undefined);
       return { status: "failed", reason: "store", ...(title ? { title } : {}) };
     }
-    if (committed) {
+    const replay = (): ChangeResult | undefined => {
+      if (!committed) return;
       const loggedBefore = readLogged(committed.beforeJson);
       const loggedAfter = readLogged(committed.afterJson);
       const before = fieldsFromLog(loggedBefore);
-      if (before) {
-        const after = request.op === "update" ? (fieldsFromLog(loggedAfter) ?? before) : before;
-        const from = seriesFromLog(request.series, loggedBefore, loggedAfter);
-        return { status: "existing", eventId: committed.eventId ?? request.eventId, key, before, after, ...(from ? { seriesFrom: from } : {}) };
-      }
-    }
+      if (!before) return;
+      const after = request.op === "update" ? (fieldsFromLog(loggedAfter) ?? before) : before;
+      const from = seriesFromLog(request.series, loggedBefore, loggedAfter);
+      return { status: "existing", eventId: committed.eventId ?? request.eventId, key: priorKey, before, after, ...(from ? { seriesFrom: from } : {}) };
+    };
+    const prior = replay();
+    if (prior && !verifyUpdate && !request.canRead) return prior;
     const gogFailed = async (error: unknown, extra: Partial<LoggedRow> = {}, title?: string): Promise<ChangeResult> => ({
       ...(await failGog(deps, error, { ...row, ...extra })),
       ...(title ? { title } : {}),
@@ -614,6 +635,7 @@ export async function changeEvent(deps: WriteDeps, request: ChangeRequest): Prom
     let found: Lookup;
     try {
       found = await getEvent(deps, request.calendarId, request.eventId);
+      if (request.canRead && (!found.event || !request.canRead(found.event.title))) return { status: "not-found" };
       if (found.status !== "found" && request.op === "move" && request.destinationId) {
         const moved = await getEvent(deps, request.destinationId, request.eventId);
         if (moved.status === "found") {
@@ -632,6 +654,9 @@ export async function changeEvent(deps: WriteDeps, request: ChangeRequest): Prom
     }
     const event = found.event!;
     const before = pick(event);
+    if (prior?.status === "existing" && verifyUpdate && sameEvent(event, applyChange(event, change))) {
+      return { ...prior, before: request.canRead ? before : prior.before, after: before };
+    }
     let series: { recurrence: string[]; start: string } | undefined;
     if (request.series && request.series !== "single" && event.recurringEventId) {
       try {
@@ -727,7 +752,7 @@ export type ChangeSubmission = {
   context: FeatureInvocationContext;
   payload?: unknown;
   op: ChangeOp;
-  calendar: Pick<CalendarConfig, "id" | "kind" | "owners">;
+  calendar: CalendarConfig;
   eventId: string;
   fields?: ChangeFields;
   /** move: the calendar it goes to. The table must allow this one too. */
@@ -755,6 +780,8 @@ export async function submitChange(deps: SubmitDeps, submission: ChangeSubmissio
   const scope = writeScope(submission.context, submission.payload);
   if (scope === undefined) throw new Error("oc-family-pack: a write needs a retry scope");
   return changeEvent(deps, {
+    perSubmit: submission.context.source === "session-action",
+    canRead: schoolGuard(deps.config, submission.calendar, requester),
     requester: requesterTag(requester),
     scope,
     op: submission.op,
@@ -770,7 +797,7 @@ export async function submitChange(deps: SubmitDeps, submission: ChangeSubmissio
 export type SubmitChangeResult = { status: "refused"; message: string } | { status: "needs-approval"; approvers: string[] } | ChangeResult;
 
 export type SubmitDeps = Omit<WriteDeps, "config"> & {
-  config: Pick<Config, "gogPath" | "timezone" | "writes" | "members">;
+  config: Pick<Config, "gogPath" | "timezone" | "writes" | "members" | "audienceRules">;
   /** A page write passes the roster-resolved requester; tool/hook calls derive it from context. */
   requester?: Requester;
 };

@@ -48,15 +48,15 @@ export function dueReminders(events, now, timezone, leads, quiet) {
     const due = [];
     for (const event of events) {
         const startMs = Date.parse(event.start);
-        if (!Number.isFinite(startMs))
+        if (!Number.isFinite(startMs) || Date.parse(event.end) <= now)
             continue;
         for (const leadMinutes of leads) {
             const leadAt = startMs - leadMinutes * 60_000;
             const inPoll = now - REMINDER_TICK_MS < leadAt && leadAt <= now + REMINDER_TICK_MS;
             const inFlush = flushing && flush !== undefined && flush.start <= leadAt && leadAt < flush.end;
-            if (quietNow || (!inPoll && !inFlush))
+            if (quietNow || (!inFlush && (!inPoll || inQuietHours(leadAt, timezone, quiet))))
                 continue;
-            const minsUntil = Math.round((startMs - now) / 60_000);
+            const minsUntil = startMs < now ? Math.floor((startMs - now) / 60_000) : Math.round((startMs - now) / 60_000);
             for (const owner of event.owners) {
                 due.push({
                     key: reminderKey(event.id, leadMinutes, event.updated, owner.profileId),
@@ -83,7 +83,7 @@ function zoneShort(iso, timezone) {
 /** build_reminder_embed (ui/embeds.py:30-51), without a reaction footer: this path cannot add reactions. */
 export function reminderEmbed(event, minsUntil, timezone, who) {
     const title = [...event.title].slice(0, 256).join("");
-    const description = minsUntil <= 1 ? "⏰ **Starting NOW!**" : minsUntil < 0 ? "⏰ **Already started**" : `⏰ Starting in **${minsUntil} minutes**`;
+    const description = minsUntil < 0 ? "⏰ **Already started**" : minsUntil <= 1 ? "⏰ **Starting NOW!**" : `⏰ Starting in **${minsUntil} minutes**`;
     const fields = [
         { name: "🕐 Time", value: `${clock(event.start, timezone)} – ${clock(event.end, timezone)} ${zoneShort(event.start, timezone)}`.slice(0, 1024), inline: true },
     ];

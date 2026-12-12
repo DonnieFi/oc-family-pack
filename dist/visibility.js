@@ -22,7 +22,12 @@ export function memberForViewer(config, viewer) {
     // letting a stale gatewayProfileId override the signed-in username.
     if (byGateway.length === 1 && byUsername !== undefined && byGateway[0].id !== byUsername.id)
         return undefined;
-    return byGateway[0] ?? byUsername;
+    const member = byGateway[0] ?? byUsername;
+    if (member?.gatewayProfileId && viewer.gatewayProfileId !== undefined && member.gatewayProfileId !== viewer.gatewayProfileId)
+        return undefined;
+    if (member?.profileId && viewer.username !== undefined && member.profileId !== viewer.username)
+        return undefined;
+    return member;
 }
 /**
  * Calendar ids `viewer` may see. Parents and the owner see every calendar.

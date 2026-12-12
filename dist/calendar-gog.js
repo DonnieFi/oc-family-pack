@@ -55,6 +55,9 @@ function readTime(value) {
     }
     return undefined;
 }
+export function calendarTitle(value) {
+    return clip(unescapeHtml(nonEmpty(value) ?? "(No title)"), TITLE_MAX);
+}
 function nonEmpty(value) {
     return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
@@ -183,7 +186,7 @@ export function parseGogEvents(raw, calendar) {
         seen.add(id);
         const event = {
             id,
-            title: clip(unescapeHtml(nonEmpty(item.summary) ?? "(No title)"), TITLE_MAX),
+            title: calendarTitle(item.summary),
             start: start.at,
             end: endAt,
             allDay: start.allDay,
