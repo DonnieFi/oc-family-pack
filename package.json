@@ -16,7 +16,7 @@
   "scripts": {
     "build": "node --disable-warning=ExperimentalWarning scripts/build.ts",
     "validate": "node --disable-warning=ExperimentalWarning scripts/isolated-openclaw.ts openclaw plugins validate --json",
-    "pack": "openclaw plugins pack --json",
+    "pack": "node --disable-warning=ExperimentalWarning scripts/pack.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test --disable-warning=ExperimentalWarning --import ./scripts/css-test-register.ts \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "smoke": "NODE_USE_ENV_PROXY=0 NO_PROXY=127.0.0.1,localhost,::1 node --disable-warning=ExperimentalWarning scripts/smoke.ts",

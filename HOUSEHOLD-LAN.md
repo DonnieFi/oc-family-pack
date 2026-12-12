@@ -23,6 +23,8 @@ Run `openclaw family setup --install-caddy --confirm-install` as a separate step
 
 The installer verifies Caddy 2 and stops on an unrecognized executable. It leaves Gateway authentication, Caddy configuration, certificates and firewall rules to the operator. Run `openclaw family access caddy` to inspect reset readiness. See [Caddy installation](https://caddyserver.com/docs/install) for other platforms.
 
+Check `caddy version` before applying the example. The [`basic_auth` directive](https://caddyserver.com/docs/caddyfile/directives/basic_auth) uses that name from Caddy 2.8 onward. The optional reset provider also requires `caddy adapt --config -` to read from standard input and the admin API to support conditional updates. We verified resets over HTTPS with 2.11.9. Debian's 2.6.2 treats `-` as a filename and fails the reset preflight. Use a compatible build before enabling resets.
+
 ## 1. List what uses the shared token
 
 The shared token stops working in LAN mode. Write down everything that connects with it today, plus anything else you gave the token to, like a script or another computer's CLI.

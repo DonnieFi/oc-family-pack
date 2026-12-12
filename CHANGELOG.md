@@ -1,23 +1,27 @@
 # Changelog
 
-## 0.4.3 — Unreleased
+## 0.4.3 — 2026-12-12
+
+**Upgrading from 0.4.1 on a shared Gateway?** Set `agentId` to your household agent before upgrading. On a multi-agent host, Family chat and Discord delivery pause until you choose one.
 
 - Keep daily briefs running if the agent name is unavailable. Skipping the remaining optional setup steps now preserves a completed setup.
 - Check access to the household agent’s Home before placing Today or offering to pin it.
 - Limit reminder details to visible sources. Shared channels get a heads-up for private appointments. Skip ended events and honor quiet hours and leads up to seven days.
 - Require matching host identities for parent access. Recheck school restrictions before showing edit or cancellation details.
-- Show the requested series scope and changed fields in approvals. Reject nonexistent dates and timed writes without an offset.
-- Verify repeated chat edits against the current event while keeping page retries tied to each submission.
+- Require a dated occurrence for recurring changes. Keep the proposed start and end visible in long approvals, including during clock changes.
+- Reject nonexistent dates, timed writes without an offset and inconsistent all-day conversions.
+- Recheck calendar access when an approval completes. Check the destination audience before recovering an earlier move.
+- Verify repeated chat changes against the current event, including moves back to the original calendar and deletions after restoration.
 - Keep unnamed appointments separate unless a provider ID or manual merge connects them.
 - Recheck remembered calendar matches when one copy moves beyond the 15-minute window.
+- Keep the compiled Control UI in the ClawHub archive and remove the reference to its development-only TypeScript entry.
 
-## 0.4.2 — Unreleased
+### Included from the 0.4.2 preview
 
 - Combine exact parent appointment copies and tag both parents. Honor school audiences in labels, schedules, briefs and reminders.
 - Limit automatic title sharing to clearer name patterns. Ignore declined attendees and avoid stale calendar keys after reordering.
 
 - Keep session invitations in Multiplayer. Restrict Family chat to the household agent. Existing work roles, approval routes and DM settings stay in place.
-- On multi-agent hosts, set `agentId` before upgrading to keep chat and Discord delivery available.
 - Retain the People password reset form and add confirmed Caddy installation through setup on Windows, macOS and apt-based Linux.
 - Include only the active Control UI bundle in release archives.
 - Accept OpenClaw 2026.11.3 and later. Keep the build SDK fixed for reproducibility.

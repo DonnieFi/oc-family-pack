@@ -6,7 +6,7 @@
 
 **The household week in the [OpenClaw](https://github.com/openclaw/openclaw) Control UI: calendars, the day's weather, and chat with the household agent.**
 
-0.4.3 preview · Shared parent appointments, safer calendar matching and guided Caddy installation.
+0.4.3 · Shared parent appointments, clearer calendar approvals and private reminders.
 
 [![Version](https://img.shields.io/github/package-json/v/DonnieFi/oc-family-pack?label=version&color=e08a3a)](package.json)
 [![Status](https://img.shields.io/badge/status-0.4.3-orange)](CHANGELOG.md)
@@ -91,6 +91,14 @@ The minimum host is `2026.11.3`. Later releases are admitted automatically. Only
 Weather uses Environment Canada's public API, so it needs no key and covers Canadian locations only.
 
 ## Install
+
+Install the Family Pack plugin from ClawHub after reviewing its calendar, messaging and native UI capabilities.
+
+```bash
+openclaw plugins install clawhub:oc-family-pack --accept-capabilities
+```
+
+To install from the repository’s default branch, use the Git URL.
 
 ```bash
 openclaw plugins install git:https://github.com/DonnieFi/oc-family-pack.git --accept-capabilities
@@ -318,12 +326,14 @@ rm -rf "${OPENCLAW_STATE_DIR:-$HOME/.openclaw}/plugins/oc-family-pack"
 
 ## Release checks
 
-Build and validate before packaging. `npm pack --ignore-scripts` includes the active UI hash, runtime modules, skill, icon and public guides. The package keeps npm publication disabled. For a clean checkout at the exact source commit, preview the [ClawHub code plugin](https://docs.openclaw.ai/clawdhub) without publishing it.
+Use a clean checkout at the exact source commit. `npm run pack` stages the runtime modules, active UI bundle, skill, icon and public guides in a temporary directory. It removes the build-time TypeScript entry from the staged package before calling `npm pack --ignore-scripts`. The Git checkout keeps that entry for rebuilding the UI. Publication to npm stays disabled.
+
+Build, validate and preview the [ClawHub code plugin](https://docs.openclaw.ai/clawhub/cli) before uploading.
 
 ```sh
 npm run build
 npm run validate
-archive=$(npm pack --ignore-scripts --silent)
+archive=$(npm run --silent pack)
 clawhub package publish "$archive" --family code-plugin --dry-run --json \
   --source-repo DonnieFi/oc-family-pack --source-commit "$(git rev-parse HEAD)"
 ```

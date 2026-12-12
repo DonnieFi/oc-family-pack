@@ -174,6 +174,8 @@ For optional LAN setup see [Household LAN](HOUSEHOLD-LAN.md). Run `openclaw fami
 
 The installer verifies Caddy 2 and stops on an unrecognized executable. It leaves Gateway authentication, Caddy configuration, certificates and firewall rules to the operator. Run `openclaw family access caddy` to inspect reset readiness. See [Caddy installation](https://caddyserver.com/docs/install) for other platforms.
 
+Check the [Caddy version requirements](HOUSEHOLD-LAN.md#new-household-lan) before applying the example or enabling optional password resets. We verified the reset workflow with Caddy 2.11.9. It fails preflight on Debian's 2.6.2.
+
 If you enable calendar approvals, review both plugin routes and native approver lists. Confirm that a kid’s shared-calendar write reaches a roster parent with `operator.approvals` and the kid cannot approve it.
 
 ## After setup
