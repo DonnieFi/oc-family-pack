@@ -346,11 +346,19 @@ test("a calendar key cannot be another calendar's label", () => {
   );
 });
 
-test("the host schema does not prefill reminders, so a no-Discord member stays off", () => {
-  const raw = { members: [{ name: "Riley", role: "kid" }] };
+test("the host schema does not prefill reminders, so omitted reminders stay off", () => {
+  const raw = {
+    members: [
+      { name: "Riley", role: "kid" },
+      { name: "Alex", role: "parent", discordId: "111111111111111111" },
+    ],
+  };
   const hydrated = Value.Default(ConfigSchema, raw) as { members: { reminders?: string }[] };
   assert.equal(hydrated.members[0]?.reminders, undefined);
-  assert.equal(parseConfig(hydrated).members[0]?.reminders, "off");
+  assert.equal(hydrated.members[1]?.reminders, undefined);
+  const parsed = parseConfig(hydrated);
+  assert.equal(parsed.members[0]?.reminders, "off");
+  assert.equal(parsed.members[1]?.reminders, "off");
 });
 
 test("an email login without an explicit id keeps the legacy id and its calendar owners", () => {

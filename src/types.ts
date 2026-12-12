@@ -19,6 +19,7 @@ import type {
 export type MemberRole = "parent" | "kid" | "guest";
 /** Where a person's event reminders go. `channel` mentions them in the brief channel. */
 export type ReminderMode = "dm" | "channel" | "off";
+export const DEFAULT_REMINDER_MODE: ReminderMode = "off";
 export type CalendarKind = "personal" | "shared" | "school";
 /** The operator's switch for calendar changes: on, every change waits for approval, or none at all. */
 export type WriteMode = "on" | "confirm" | "off";

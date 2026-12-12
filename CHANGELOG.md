@@ -2,6 +2,7 @@
 
 ## 0.4.3 — Unreleased
 
+- Keep daily briefs running if the agent name is unavailable. Skipping the remaining optional setup steps now preserves a completed setup.
 - Check access to the household agent’s Home before placing Today or offering to pin it.
 - Limit reminder details to visible sources. Shared channels get a heads-up for private appointments. Skip ended events and honor quiet hours and leads up to seven days.
 - Require matching host identities for parent access. Recheck school restrictions before showing edit or cancellation details.

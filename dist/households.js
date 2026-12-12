@@ -4,6 +4,7 @@ import { longDay } from "./brief.js";
 import { DEMO_CALENDARS, DEMO_MEMBERS } from "./demo.js";
 import { afterSchoolLines, dayIsClosed, dueHousehold, householdMessage, inclusiveDays, morningLines, sundayOnOrAfter, weekendLines, } from "./household.js";
 import { buildSchedule, readEvents } from "./schedule.js";
+import { DEFAULT_REMINDER_MODE } from "./types.js";
 import { addDays, localDate } from "./week.js";
 const TITLE = { morning: "Morning", "after-school": "After school", weekend: "Weekend" };
 function minutesOf(instant, timezone) {
@@ -106,7 +107,7 @@ async function defaultDetails(deps, start, end) {
     }
 }
 function morningRecipient(member) {
-    return member.role === "parent" && member.discordId !== undefined && (member.reminders ?? "off") !== "off";
+    return member.role === "parent" && member.discordId !== undefined && (member.reminders ?? DEFAULT_REMINDER_MODE) !== "off";
 }
 async function sendOne(deps, store, job, target, targetId, message, outcome) {
     const key = job.kind === "morning" ? `${job.key}:${targetId}` : job.key;

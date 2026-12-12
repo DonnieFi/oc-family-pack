@@ -13,6 +13,7 @@ import { requesterFromFacts, type CallFacts, type Requester } from "./requester.
 import { resolveMemberReference } from "./person.ts";
 import { readEvents, type ReadEvent } from "./schedule.ts";
 import type { FamilyStore } from "./store.ts";
+import { DEFAULT_REMINDER_MODE } from "./types.ts";
 import type { CalendarStateOf, Config, MemberConfig } from "./types.ts";
 import { localDate } from "./week.ts";
 
@@ -39,7 +40,7 @@ function roster(config: Config): readonly MemberConfig[] {
 }
 
 function modeOf(member: MemberConfig, stored: Readonly<Record<string, ReminderMode>>): ReminderMode {
-  return (Object.hasOwn(stored, member.id) ? stored[member.id] : undefined) ?? member.reminders ?? "off";
+  return (Object.hasOwn(stored, member.id) ? stored[member.id] : undefined) ?? member.reminders ?? DEFAULT_REMINDER_MODE;
 }
 
 /** Timed events in the window, copies merged, owners in roster order. All-day events are not reminders. */

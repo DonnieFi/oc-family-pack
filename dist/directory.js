@@ -4,6 +4,7 @@
 import { ConfigError, MemberError, parseConfig, readMemberIdentity } from "./config.js";
 import { isDeepStrictEqual } from "node:util";
 import { editFrom, DIRECTORY_PERSISTENCE } from "./directory-contract.js";
+import { DEFAULT_REMINDER_MODE } from "./types.js";
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -208,7 +209,7 @@ export function directoryMembers(members) {
         ...(member.discordId !== undefined ? { discordId: member.discordId } : {}),
         ...(member.haUserId !== undefined ? { haUserId: member.haUserId } : {}),
         ...(member.speakerId !== undefined ? { speakerId: member.speakerId } : {}),
-        reminders: member.reminders ?? "off",
+        reminders: member.reminders ?? DEFAULT_REMINDER_MODE,
         devices: member.devices.map((device) => ({
             id: device.id,
             label: device.label,

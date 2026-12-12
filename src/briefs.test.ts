@@ -197,6 +197,17 @@ test("a pre-send no-channel failure is final: no retry and no duplicate alert", 
   assert.equal(calls.filter((call) => call.key.startsWith("alert:")).length, 2);
 });
 
+test("a missing or unreadable agent name cannot cancel a daily brief or reroute it", async () => {
+  for (const agentName of [async () => "  ", async () => { throw new Error("identity unavailable"); }]) {
+    const store = await freshStore();
+    const { deps, calls } = rig(store, () => SENT, { agentName });
+    await briefTick(deps, at("2026-10-13", 7));
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0]?.target, { channel: "family" });
+    assert.equal(calls[0]?.messages[0]?.embed?.footer?.text, "Chat with your assistant anytime to manage events");
+  }
+});
+
 test("a calendar read that fails logs nothing and waits for the next tick; weather and garbage failures only drop their lines", async () => {
   const store = await freshStore();
   let calendarUp = false;

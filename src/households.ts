@@ -20,6 +20,7 @@ import {
 } from "./household.ts";
 import { buildSchedule, readEvents, type ReadEvent } from "./schedule.ts";
 import type { DeliveryStatus, FamilyStore } from "./store.ts";
+import { DEFAULT_REMINDER_MODE } from "./types.ts";
 import type { Config, ScheduleInput, ScheduleOutput } from "./types.ts";
 import { addDays, localDate } from "./week.ts";
 
@@ -151,7 +152,7 @@ async function defaultDetails(deps: HouseholdDeps, start: string, end: string): 
 }
 
 function morningRecipient(member: Config["members"][number]): boolean {
-  return member.role === "parent" && member.discordId !== undefined && (member.reminders ?? "off") !== "off";
+  return member.role === "parent" && member.discordId !== undefined && (member.reminders ?? DEFAULT_REMINDER_MODE) !== "off";
 }
 
 async function sendOne(

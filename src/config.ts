@@ -3,6 +3,7 @@ import { LINK_MAX, MAX_CALENDARS, MAX_MEMBERS } from "./contract.ts";
 import { publicMemberId } from "./person.ts";
 import { ruleShadows } from "./audience.ts";
 import { parseCaddyResetOptions } from "./caddy-password.ts";
+import { DEFAULT_REMINDER_MODE } from "./types.ts";
 import type { AudienceRule, CalendarConfig, CalendarKind, Config, DeviceReservation, Location, MemberConfig, MemberDevice, MemberRole, ParticipantOverride, ReminderMode, WriteMode } from "./types.ts";
 
 const ROLES: readonly MemberRole[] = ["parent", "kid", "guest"];
@@ -457,7 +458,7 @@ function member(value: unknown, index: number): MemberConfig {
   }
   parsed.reminders =
     value.reminders === undefined
-      ? "off"
+      ? DEFAULT_REMINDER_MODE
       : oneOf(value.reminders, `${field}.reminders`, REMINDER_MODES);
   return parsed;
 }

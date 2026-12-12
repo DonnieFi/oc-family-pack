@@ -11,6 +11,7 @@ import { REMINDER_TICK_MS, dueReminders, reminderAlert, reminderKey, reminderMes
 import { requesterFromFacts } from "./requester.js";
 import { resolveMemberReference } from "./person.js";
 import { readEvents } from "./schedule.js";
+import { DEFAULT_REMINDER_MODE } from "./types.js";
 import { localDate } from "./week.js";
 export function leadsOf(config) {
     return config.reminderLeadMinutes ?? [15];
@@ -22,7 +23,7 @@ function roster(config) {
     return config.demo ? DEMO_MEMBERS : config.members;
 }
 function modeOf(member, stored) {
-    return (Object.hasOwn(stored, member.id) ? stored[member.id] : undefined) ?? member.reminders ?? "off";
+    return (Object.hasOwn(stored, member.id) ? stored[member.id] : undefined) ?? member.reminders ?? DEFAULT_REMINDER_MODE;
 }
 /** Timed events in the window, copies merged, owners in roster order. All-day events are not reminders. */
 async function reminderEvents(deps, now) {

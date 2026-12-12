@@ -81,3 +81,29 @@ test("noninteractive mode is the checklist, and a finished household is not aske
   assert.equal(again.ok, true);
   assert.equal(again.text, "Everything is set up.");
 });
+
+test("declining the remaining optional steps preserves a completed setup", () => {
+  const steps = [{ name: "Morning brief", done: false, optional: true as const, next: "set a time" }];
+  const settled = { ok: true, text: "Everything is set up." };
+  for (const answer of ["skip", "no"]) {
+    const result = runGuide({ steps, answers: [answer], dryRun: false, settled });
+    assert.equal(result.ok, true);
+    assert.equal(result.text, settled.text);
+    const again = runGuide({ steps, checkpoint: result.checkpoint, answers: [], dryRun: false, settled });
+    assert.deepEqual(again, result);
+  }
+  const missing = runGuide({ steps, answers: ["skip"], dryRun: false, settled: SETTLED });
+  assert.equal(missing.ok, false);
+  const requested = runGuide({ steps, answers: ["yes"], dryRun: true, settled });
+  assert.equal(requested.ok, false);
+  assert.match(requested.text, /set a time/);
+});
+
+test("a successful ID-only operation cannot override a missing required household agent", () => {
+  const result = runGuide({
+    steps: [{ name: "Agent", done: false, next: "Choose a household agent" }],
+    answers: ["no"], dryRun: false, settled: { ok: true, text: "Every member and device already has an id." },
+  });
+  assert.equal(result.ok, false);
+  assert.doesNotMatch(result.text, /Every member and device/);
+});

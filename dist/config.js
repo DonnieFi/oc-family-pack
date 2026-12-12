@@ -3,6 +3,7 @@ import { LINK_MAX, MAX_CALENDARS, MAX_MEMBERS } from "./contract.js";
 import { publicMemberId } from "./person.js";
 import { ruleShadows } from "./audience.js";
 import { parseCaddyResetOptions } from "./caddy-password.js";
+import { DEFAULT_REMINDER_MODE } from "./types.js";
 const ROLES = ["parent", "kid", "guest"];
 const KINDS = ["personal", "shared", "school"];
 const WRITE_MODES = ["on", "confirm", "off"];
@@ -381,7 +382,7 @@ function member(value, index) {
     }
     parsed.reminders =
         value.reminders === undefined
-            ? "off"
+            ? DEFAULT_REMINDER_MODE
             : oneOf(value.reminders, `${field}.reminders`, REMINDER_MODES);
     return parsed;
 }

@@ -5,6 +5,7 @@
 import { ConfigError, MemberError, parseConfig, readMemberIdentity } from "./config.ts";
 import { isDeepStrictEqual } from "node:util";
 import { editFrom, DIRECTORY_PERSISTENCE } from "./directory-contract.ts";
+import { DEFAULT_REMINDER_MODE } from "./types.ts";
 import type { MemberConfig, MemberRole, ReminderMode } from "./types.ts";
 
 export type DirectoryEdit = {
@@ -245,7 +246,7 @@ export function directoryMembers(members: readonly MemberConfig[]): DirectoryMem
     ...(member.discordId !== undefined ? { discordId: member.discordId } : {}),
     ...(member.haUserId !== undefined ? { haUserId: member.haUserId } : {}),
     ...(member.speakerId !== undefined ? { speakerId: member.speakerId } : {}),
-    reminders: member.reminders ?? "off",
+    reminders: member.reminders ?? DEFAULT_REMINDER_MODE,
     devices: member.devices.map((device) => ({
       id: device.id,
       label: device.label,

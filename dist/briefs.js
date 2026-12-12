@@ -73,18 +73,18 @@ async function quietly(read) {
         return undefined;
     }
 }
-/** Weather and garbage are extras: a failed read drops their lines, and the brief still goes on time. */
+/** Weather, garbage and footer text are optional. A failed lookup must not interrupt a brief. */
 async function buildBrief(deps, brief, now) {
     const timezone = deps.config.timezone;
     if (brief.kind === "weekly") {
         const events = await briefEvents(deps, brief.monday, addDays(brief.monday, 6));
         return events && { embed: weeklyEmbed(brief.monday, timezone, events) };
     }
-    const [events, weather, garbage, agentName] = await Promise.all([
+    const [events, weather, garbage, resolvedAgentName] = await Promise.all([
         briefEvents(deps, brief.date, brief.date),
         quietly(deps.readWeather),
         quietly(() => deps.garbageTomorrow(now)),
-        deps.agentName(),
+        quietly(deps.agentName),
     ]);
     if (!events)
         return undefined;
@@ -93,7 +93,7 @@ async function buildBrief(deps, brief, now) {
             date: brief.date,
             timezone,
             events,
-            agentName,
+            agentName: resolvedAgentName?.trim() || "your assistant",
             ...(weather ? { weather } : {}),
             ...(garbage ? { garbage: { icon: garbage.icon, summary: garbage.summary } } : {}),
         }),

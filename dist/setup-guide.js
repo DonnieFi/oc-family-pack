@@ -81,6 +81,10 @@ export function runGuide(input) {
             save: true,
         };
     }
+    // A separate setup action can succeed while required steps remain.
+    if (input.settled.ok && pending.every(step => step.optional) && answers.every(answer => answer.value !== "yes")) {
+        return { ok: true, text: input.settled.text, checkpoint, save: true };
+    }
     const chosen = answers.flatMap((answer) => {
         if (answer.value !== "yes")
             return [];
