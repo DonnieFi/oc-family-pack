@@ -259,3 +259,15 @@ test("turning off reminders during calendar I/O cancels pending delivery", async
   await reminderTick(deps, at("2026-10-14", 9.75));
   assert.deepEqual(calls, []);
 });
+
+test("two parent entries remind each parent once without tagging a sibling", async () => {
+  const { deps, calls } = rig(await freshStore());
+  deps.config = { ...CONFIG, calendars: ["alex","sam"].map((id,i) => ({
+    id, key:"c"+i, label:id, kind:"personal", owners:[id],
+  })) };
+  deps.readCalendars = async () => ({ status:"ok", warnings:[], data: deps.config.calendars.map(({key}) => ({
+    ...EVENT, id:key+"/visit", calendarKey:key, google:{eventId:"visit",iCalUID:key},
+  })) });
+  await reminderTick(deps, at("2026-10-14",9.75));
+  assert.deepEqual(calls.map(c=>c.target), [{member:"alex"},{member:"sam"}]);
+});

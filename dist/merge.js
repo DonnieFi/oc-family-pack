@@ -2,9 +2,10 @@ import { reconcile, normalTitle } from "./identity.js";
 export { normalTitle };
 /**
  * Copies of one household event. Provider identity matches first. A title and
- * a 15-minute window match only an imported copy that has no provider identity,
+ * a 15-minute window can match an imported copy that has no provider identity,
  * across calendars, and only when one candidate fits. Two appointments on one
- * calendar stay apart. Pass `book` to keep fp-ids and manual merge or split.
+ * calendar stay apart. Household reads also pass parent calendars to dedupEvents
+ * for exact cross-parent matches. Pass `book` to keep fp-ids and manual merge or split.
  */
 export function groupCopies(events, book) {
     return reconcile(events, book).groups.map((group) => group.copies);

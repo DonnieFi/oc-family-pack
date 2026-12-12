@@ -1,10 +1,9 @@
+import { eventPeople } from "./audience.ts";
 import { deliveryRow, pollDelivery, type Deliver } from "./delivery.ts";
 import { Type } from "typebox";
-import { narrowedAudience } from "./audience.ts";
 import { DEMO_CALENDARS, DEMO_MEMBERS } from "./demo.ts";
 import type { DeliveryOutcome } from "./discord-delivery.ts";
 import { dedupEvents, memoryOf } from "./identity.ts";
-import { extraParticipantIds } from "./participants.ts";
 import { mergeGroup } from "./merge.ts";
 import { alertDeliveryFailure } from "./briefs.ts";
 import { dueReminders, reminderAlert, reminderKey, reminderMessage, type QuietHours, type ReminderEvent, type ReminderMode } from "./reminder.ts";
@@ -52,21 +51,15 @@ async function reminderEvents(deps: ReminderDeps, now: number): Promise<Reminder
   const read = await (deps.readCalendars ?? ((cfg, span) => readEvents(cfg, calendars, span)))(config, { range: { start, end, timezone } });
   if (read.status !== "ok") return undefined;
   const byKey = new Map(calendars.map((calendar) => [calendar.key, calendar]));
-  const order = new Map(members.map((member, index) => [member.id, index]));
   const names = new Map(members.map((member) => [member.id, member.displayName]));
   const deduped = await dedupEvents(
     read.data.filter((event) => !event.allDay && byKey.has(event.calendarKey)),
-    memoryOf(deps.store()),
+    memoryOf(deps.store()), calendars, members,
   );
   return deduped.groups.map((group) => {
     const event = mergeGroup(group.copies);
-    const ownerIds = [...new Set(group.copies.flatMap((copy) => byKey.get(copy.calendarKey)!.owners))]
-      .filter((id) => names.has(id))
-      .sort((a, b) => order.get(a)! - order.get(b)!);
-    const audienceIds = narrowedAudience(event, byKey, members, config.audienceRules);
-    const reminded = audienceIds === undefined ? ownerIds : ownerIds.filter((id) => audienceIds.includes(id));
-    const participantIds = extraParticipantIds(group.copies, ownerIds, members, config.participantOverrides).filter((id) => names.has(id));
-    const owners = [...reminded, ...participantIds].map((id) => ({ profileId: id, displayName: names.get(id)! }));
+    const { ownerIds, participantIds } = eventPeople(group.copies, byKey, members, config);
+    const owners = [...ownerIds, ...participantIds].map((id) => ({ profileId: id, displayName: names.get(id)! }));
     const updated = group.copies.map((copy) => copy.google?.updated).filter((value): value is string => value !== undefined).sort().at(-1) ?? "";
     const legacyIds = group.legacyIds.filter((id) => id !== event.id);
     return {

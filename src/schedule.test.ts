@@ -121,7 +121,7 @@ const FRIDAY: ScheduleOutput = {
       ],
     },
     { name: "homework", items: [{ id: "c3/project", title: "Science project", allDay: true, due: "Fri Oct 9", owners: ["Calla"] }] },
-    { name: "uniforms", items: [{ id: "c2/pe-f", title: "PE uniform", allDay: true, due: "Fri Oct 9", owners: ["Donnie", "Britta", "Calla", "Penny"] }] },
+    { name: "uniforms", items: [{ id: "c2/pe-f", title: "PE uniform", allDay: true, due: "Fri Oct 9", owners: ["Calla"] }] },
   ],
   classes: [{ line: "Calla: Math 8:30 AM · Gym 10:15 AM" }, { line: "Penny: Art 9:00 AM" }],
   usual: "Usual: Swim 5:00 PM",
@@ -165,7 +165,7 @@ test("a merged event takes the earliest section in precedence: homework, uniform
     "school-calla": [allDay("p2", "Science project", "2026-10-09", "2026-10-10")],
   });
   assert.deepEqual(legacyRead(homework.output), {
-    sections: [{ name: "homework", items: [{ id: "c2/p1", title: "Science project", allDay: true, due: "Fri Oct 9", owners: ["Donnie", "Britta", "Calla", "Penny"] }] }],
+    sections: [{ name: "homework", items: [{ id: "c2/p1", title: "Science project", allDay: true, due: "Fri Oct 9", owners: ["Calla"] }] }],
   });
 });
 
@@ -303,8 +303,8 @@ test("a query lists whole-word title matches in one section sorted by start", as
       {
         name: "matches",
         items: [
-          { id: "c1/swim-calla-2026-10-09", title: "Swim", time: "5:00 PM", date: "Fri Oct 9", owners: ["Donnie", "Britta", "Calla", "Penny"] },
-          { id: "c1/swim-calla-2026-10-10", title: "Swim", time: "5:00 PM", date: "Sat Oct 10", owners: ["Donnie", "Britta", "Calla", "Penny"] },
+          { id: "c1/swim-calla-2026-10-09", title: "Swim", time: "5:00 PM", date: "Fri Oct 9", owners: ["Calla"] },
+          { id: "c1/swim-calla-2026-10-10", title: "Swim", time: "5:00 PM", date: "Sat Oct 10", owners: ["Calla"] },
         ],
       },
     ],

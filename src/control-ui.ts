@@ -499,8 +499,8 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
         return calendar ? [calendar] : [];
       });
     const anyShared = (event: FamilyEvent) => sourcesOf(event).some((calendar) => calendar.kind === "shared");
-    const familyOnly = (event: FamilyEvent) => isFamilyOnly(sourcesOf(event));
-    const ownerIds = (event: FamilyEvent) => rosterOwners(week, sourcesOf(event));
+    const familyOnly = (event: FamilyEvent) => event.audienceIds === undefined && isFamilyOnly(sourcesOf(event));
+    const ownerIds = (event: FamilyEvent) => event.audienceIds ?? rosterOwners(week, sourcesOf(event));
     const participantIds = (event: FamilyEvent) => event.participantIds ?? [];
     const involves = (event: FamilyEvent, id: string) => ownerIds(event).includes(id) || participantIds(event).includes(id);
     const labelIds = (event: FamilyEvent) => {
@@ -525,21 +525,12 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
       if (!event.allDay) return "course";
       return "homework";
     };
-    const schoolOwners = (event: FamilyEvent) => [
-      ...new Set(sourcesOf(event).filter((calendar) => calendar.kind === "school").flatMap((calendar) => calendar.ownerIds)),
-    ];
-    // A selected person sees that child's school items. A shared school calendar can still carry a notice for every child.
-    const ownsSchoolEvent = (event: FamilyEvent, id: string) => (event.audienceIds ?? schoolOwners(event)).includes(id);
     const viewedId = person ?? (week.viewer?.role === "kid" ? week.viewer.memberId : undefined);
-    const ownsVisibleCopy = (event: FamilyEvent, id: string) =>
-      schoolSources(event) && event.audienceIds !== undefined
-        ? event.audienceIds.includes(id) || participantIds(event).includes(id)
-        : ownsSchoolEvent(event, id) || involves(event, id);
-    const showCourse = (event: FamilyEvent) => viewedId !== undefined && ownsVisibleCopy(event, viewedId);
+    const showCourse = (event: FamilyEvent) => viewedId !== undefined && involves(event, viewedId);
     const inView = (event: FamilyEvent, layer: "uniform" | "homework" | "course" | "family") => {
       const selectedPerson = person;
       if (!selectedPerson) return true;
-      if (layer !== "family") return ownsVisibleCopy(event, selectedPerson);
+      if (layer !== "family") return involves(event, selectedPerson);
       return familyOnly(event) || involves(event, selectedPerson);
     };
 
@@ -1034,12 +1025,12 @@ export function mountFamilyPage(container: HTMLElement, initial: ControlUiViewCo
       const sameDay = localDate(Date.parse(event.start), timezone) === localDate(Date.parse(event.end), timezone);
       return `${fmt.when.format(new Date(event.start))} – ${(sameDay ? fmt.time : fmt.when).format(new Date(event.end))}`;
     };
-    const who = isFamilyOnly(sources)
+    const who = event.audienceIds === undefined && isFamilyOnly(sources)
       ? "Everyone"
         : h(
             "span",
             { class: "ocfp-who-list" },
-            ...rosterOwners(week, sources).flatMap((id) => {
+            ...[...(event.audienceIds ?? rosterOwners(week, sources)), ...(event.participantIds ?? [])].flatMap((id) => {
               const member = members.get(id);
               return member
                 ? [h("span", { class: "ocfp-who" }, paint(h("span", { class: "ocfp-owner-dot" }), { "--ocfp-dot": accentOnCard(member.color) }), member.displayName)]

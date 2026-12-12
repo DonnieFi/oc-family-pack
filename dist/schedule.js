@@ -1,11 +1,11 @@
-import { narrowedAudience } from "./audience.js";
+import { eventPeople, inAudience } from "./audience.js";
 import { readGogCalendars } from "./calendar-gog.js";
 import { classifyEvent, clockTime, usualLine } from "./classify.js";
 import { CLASSES_LINE_MAX, LOOKUP_DAYS_MAX, SCHEDULE_DAYS_MAX, SCHEDULE_ITEMS_MAX, SCHEDULE_SECTIONS, USUAL_MAX } from "./contract.js";
 import { DEMO_CALENDARS, DEMO_MEMBERS, demoEvents } from "./demo.js";
 import { dedupEvents, memoryOf } from "./identity.js";
 import { mergeGroup, normalTitle } from "./merge.js";
-import { eventParticipants, extraParticipantIds } from "./participants.js";
+import { eventParticipants } from "./participants.js";
 import { resolveMemberReference } from "./person.js";
 import { fitsHostLimits } from "./payload.js";
 import { resolveRequester } from "./requester.js";
@@ -142,9 +142,10 @@ export async function buildSchedule(config, input, caller, now, runGog, identity
     const visibleKeys = new Set(calendars.filter((calendar) => visible.has(calendar.id)).map((calendar) => calendar.key));
     const dayOf = (event) => (event.allDay ? event.start : localDate(Date.parse(event.start), timezone));
     const inRange = (event) => event.allDay ? event.start < end && event.end > start : dayOf(event) < end && localDate(Math.max(Date.parse(event.end) - 1, Date.parse(event.start)), timezone) >= start;
+    const child = !seesAll && viewerMember?.role === "kid" ? viewerMember.id : undefined;
     const copies = [...visibleData, ...extra].flatMap((event) => {
         const calendar = byKey.get(event.calendarKey);
-        if (!calendar || !inRange(event))
+        if (!calendar || !inRange(event) || !inAudience(event, byKey, members, config, child, member))
             return [];
         if (lookup) {
             const title = new Set(words(event.title));
@@ -153,33 +154,25 @@ export async function buildSchedule(config, input, caller, now, runGog, identity
         }
         return [classify(event, calendar.kind)];
     });
-    const order = new Map(members.map((entry, index) => [entry.id, index]));
     const names = new Map(members.map((entry) => [entry.id, entry.displayName]));
-    const ownersOf = (group) => [...new Set(group.flatMap((copy) => byKey.get(copy.calendarKey)?.owners ?? []))]
-        .filter((id) => names.has(id))
-        .sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
-        .map((id) => names.get(id) ?? id);
     const sortKey = (event) => (event.allDay ? `${event.start}T00` : new Date(Date.parse(event.start)).toISOString());
-    const deduped = await dedupEvents(copies, memoryOf(identity?.()));
-    const audienceTarget = member ?? (!seesAll && viewerMember?.role === "kid" ? viewerMember.id : undefined);
+    const deduped = await dedupEvents(copies, memoryOf(identity?.()), calendars, members);
     const merged = deduped.groups
         .flatMap((group) => {
         const publicCopies = group.copies.filter((copy) => visibleKeys.has(copy.calendarKey));
         const used = publicCopies.length > 0 ? publicCopies : group.copies;
         const best = used.reduce((a, b) => (PRECEDENCE.indexOf(b.section) < PRECEDENCE.indexOf(a.section) ? b : a));
         const event = mergeGroup(used);
-        const audienceIds = narrowedAudience(event, byKey, members, config.audienceRules);
-        if (audienceTarget !== undefined && audienceIds !== undefined && !audienceIds.includes(audienceTarget))
+        const { ownerIds, participantIds, audienceIds } = eventPeople(group.copies, byKey, members, config, used);
+        if (member && audienceIds && !ownerIds.includes(member) && !participantIds.includes(member))
             return [];
-        const ownerIds = [...new Set(used.flatMap((copy) => byKey.get(copy.calendarKey)?.owners ?? []))];
-        const participantIds = extraParticipantIds(group.copies, ownerIds, members, config.participantOverrides);
         return [{
                 event: publicCopies.length === 0 ? { ...event, id: group.fpId } : event,
                 fpId: group.fpId,
                 section: best.section,
                 due: best.due,
                 input: best.input,
-                owners: ownersOf(used),
+                owners: ownerIds.map(id => names.get(id)),
                 participants: participantIds.flatMap((id) => {
                     const name = names.get(id);
                     return name ? [name] : [];

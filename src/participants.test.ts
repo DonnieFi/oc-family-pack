@@ -176,3 +176,52 @@ test("a kid's week keeps the named event and leaves the hidden calendar off the 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("place names, a different email and declined invitations cannot share private events", async () => {
+  const { config } = live();
+  config.calendarCacheMinutes = 0;
+  const run: RunGog = async (_,args) => ({stdout:JSON.stringify(args.at(-1) === "demo-alex" ? [
+    { summary:"Meeting at Jordan Park" },
+    { summary:"Training", attendees:[{displayName:"Jordan", email:"other@example.invalid"}] },
+    { summary:"Meeting", attendees:[{email:"riley@example.com",responseStatus:"declined"}] },
+  ].map((fields,i)=>({...fields,id:String(i),start:{dateTime:"2026-10-14T15:00:00Z"},end:{dateTime:"2026-10-14T16:00:00Z"}})) : [])});
+  for (const id of ["jordan","riley"]) {
+    const caller = { viewer: {kind:"member" as const,id} };
+    assert.doesNotMatch(JSON.stringify(await buildSchedule(config,{start:"2026-10-14"},caller,NOW,run)),/Meeting|Training/);
+    assert.deepEqual((await buildToday(config,caller,NOW,{runGog:run})).exceptions,[]);
+  }
+});
+
+test("clear titles tag the child unless an invitation was declined or rejected", () => {
+  const base = { id: "c0/a", calendarKey: "c0" };
+  for (const title of ["Riley dentist","Dentist for Riley","Riley’s checkup","Riley: practice"]) {
+    const event = { ...base, title };
+    assert.deepEqual(eventParticipants(event, MEMBERS).ids, ["riley"]);
+    assert.deepEqual(eventParticipants({...event, google: {attendees: [{email:"riley@example.com",declined:true}]}}, MEMBERS).ids, []);
+    assert.deepEqual(eventParticipants(event, MEMBERS,[{calendarKey:"c0",eventId:"a",memberId:"riley",decision:"reject"}]).ids, []);
+  }
+  for (const title of ["Jordan Park meeting","Meet at Jordan Park","Call with Jordan Industries","Riley@example.com"]) {
+    assert.deepEqual(eventParticipants({...base,title}, MEMBERS).ids, []);
+  }
+});
+
+test("matching appointments across two personal calendars tag both parents and the named child once", async () => {
+  const config = parseConfig({
+    timezone:"UTC",
+    members:[{id:"alex",name:"Alex",role:"parent"},{id:"sam",name:"Sam",role:"parent"},{id:"riley",name:"Riley",role:"kid"},{id:"jordan",name:"Jordan",role:"kid"}],
+    calendars:["alex","sam"].map(id=>({id,label:id,kind:"personal",owners:[id]})),
+  });
+  const run: RunGog = async (_,args) => ({stdout:JSON.stringify([{id:"visit",iCalUID:args.at(-1),summary:"Riley dentist",
+    start:{dateTime:"2026-10-14T15:00:00Z"},end:{dateTime:"2026-10-14T16:00:00Z"}}])});
+  const caller = {viewer:{kind:"owner" as const}};
+  const out = await buildSchedule(config,{start:"2026-10-14"},caller,NOW,run);
+  assert.ok("sections" in out);
+  assert.deepEqual(out.sections.flatMap(s=>s.items.map(i=>[i.owners,i.participants])),[[["Alex","Sam"],["Riley"]]]);
+  const today = await buildToday(config,caller,NOW,{runGog:run});
+  assert.deepEqual(today.exceptions.map(i=>[i.ownerIds,i.participantIds]),[[["alex","sam"],["riley"]]]);
+});
+
+test("hyphenated names never grant access to a sibling with a shorter name", () => {
+  const roster = [...MEMBERS, { ...MEMBERS[2]!, id:"other", displayName:"Riley-Jane", aliases:[] }];
+  assert.deepEqual(eventParticipants({id:"a",calendarKey:"c0",title:"Riley-Jane dentist"},roster).ids, ["other"]);
+});

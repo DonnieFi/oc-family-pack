@@ -1,3 +1,4 @@
+import type { AttendeeName } from "./participants.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { CALENDAR_CACHE_MINUTES, EVENT_ID_MAX, LINK_MAX, LOCATION_MAX, MESSAGE_MAX, TITLE_MAX } from "./contract.ts";
@@ -41,7 +42,7 @@ export type GoogleEventFields = {
   /** The event's notes, for the daily brief's homework line; never on the wire. */
   description?: string;
   /** Explicit Google attendees. Names and emails stay off the wire; only a matched member id can be projected. */
-  attendees?: { email?: string; name?: string }[];
+  attendees?: AttendeeName[];
 };
 
 export type GogEvent = FamilyEvent & { google: GoogleEventFields };
@@ -149,17 +150,18 @@ function googleFields(eventId: string, item: Record<string, unknown>): GoogleEve
 }
 
 /** At most 32 explicit attendees. A missing name and email is skipped. Nothing here is copied onto the wire. */
-function attendeesOf(value: unknown): { email?: string; name?: string }[] | undefined {
+function attendeesOf(value: unknown): AttendeeName[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const attendees: { email?: string; name?: string }[] = [];
+  const attendees: AttendeeName[] = [];
   for (const item of value) {
     if (!isRecord(item)) continue;
     const email = nonEmpty(item.email)?.toLowerCase();
     const name = nonEmpty(item.displayName);
-    const attendee: { email?: string; name?: string } = {};
+    const attendee: AttendeeName = {};
     if (email && email.length <= 254 && !email.includes("\n")) attendee.email = email;
     if (name) attendee.name = clip(name, 200);
     if (attendee.email === undefined && attendee.name === undefined) continue;
+    if (item.responseStatus === "declined") attendee.declined = true;
     attendees.push(attendee);
     if (attendees.length === 32) break;
   }
@@ -282,14 +284,14 @@ const calendarFlights = new Map<string, CalendarFlight>();
  * gogPath and a calendar id can contain colons, and the range bounds are ISO timestamps
  * (`...T05:00:00.000Z`), so a key split on ":" treats the fragment `00` as a calendar id.
  */
-function calendarCacheKey(gogPath: string, calendarId: string, from: string, to: string): string {
-  return JSON.stringify([gogPath, calendarId, from, to]);
+function calendarCacheKey(gogPath: string, calendar: CalendarConfig, from: string, to: string): string {
+  return JSON.stringify([gogPath, calendar.id, calendar.key, from, to]);
 }
 
 function calendarIdFromCacheKey(key: string): string | undefined {
   try {
     const parsed = JSON.parse(key) as unknown;
-    if (Array.isArray(parsed) && parsed.length === 4 && parsed.every((part) => typeof part === "string")) return parsed[1];
+    if (Array.isArray(parsed) && parsed.length === 5 && parsed.every((part) => typeof part === "string")) return parsed[1];
   } catch {
     // Ignore a key this process did not write.
   }
@@ -331,7 +333,7 @@ async function readCalendar(
 ): Promise<CalendarRead> {
   const from = new Date(startOfLocalDay(range.start, range.timezone)).toISOString();
   const to = new Date(startOfLocalDay(addDays(range.end, 1), range.timezone)).toISOString();
-  const cacheKey = calendarCacheKey(config.gogPath, calendar.id, from, to);
+  const cacheKey = calendarCacheKey(config.gogPath, calendar, from, to);
   const ttlMinutes = config.calendarCacheMinutes ?? CALENDAR_CACHE_MINUTES;
 
   if (ttlMinutes > 0) {

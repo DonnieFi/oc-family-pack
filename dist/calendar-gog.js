@@ -139,6 +139,8 @@ function attendeesOf(value) {
             attendee.name = clip(name, 200);
         if (attendee.email === undefined && attendee.name === undefined)
             continue;
+        if (item.responseStatus === "declined")
+            attendee.declined = true;
         attendees.push(attendee);
         if (attendees.length === 32)
             break;
@@ -238,13 +240,13 @@ const calendarFlights = new Map();
  * gogPath and a calendar id can contain colons, and the range bounds are ISO timestamps
  * (`...T05:00:00.000Z`), so a key split on ":" treats the fragment `00` as a calendar id.
  */
-function calendarCacheKey(gogPath, calendarId, from, to) {
-    return JSON.stringify([gogPath, calendarId, from, to]);
+function calendarCacheKey(gogPath, calendar, from, to) {
+    return JSON.stringify([gogPath, calendar.id, calendar.key, from, to]);
 }
 function calendarIdFromCacheKey(key) {
     try {
         const parsed = JSON.parse(key);
-        if (Array.isArray(parsed) && parsed.length === 4 && parsed.every((part) => typeof part === "string"))
+        if (Array.isArray(parsed) && parsed.length === 5 && parsed.every((part) => typeof part === "string"))
             return parsed[1];
     }
     catch {
@@ -281,7 +283,7 @@ export function calendarCacheSize() {
 async function readCalendar(config, calendar, { range }, runGog, now = Date.now()) {
     const from = new Date(startOfLocalDay(range.start, range.timezone)).toISOString();
     const to = new Date(startOfLocalDay(addDays(range.end, 1), range.timezone)).toISOString();
-    const cacheKey = calendarCacheKey(config.gogPath, calendar.id, from, to);
+    const cacheKey = calendarCacheKey(config.gogPath, calendar, from, to);
     const ttlMinutes = config.calendarCacheMinutes ?? CALENDAR_CACHE_MINUTES;
     if (ttlMinutes > 0) {
         sweepExpired(now);

@@ -2,6 +2,9 @@
 
 ## 0.4.2 — Unreleased
 
+- Combine exact parent appointment copies and tag both parents. Honor school audiences in labels, schedules, briefs and reminders.
+- Limit automatic title sharing to clearer name patterns. Ignore declined attendees and avoid stale calendar keys after reordering.
+
 - Keep session invitations in Multiplayer. Restrict Family chat to the household agent. Existing work roles, approval routes and DM settings stay in place.
 - On multi-agent hosts, set `agentId` before upgrading to keep chat and Discord delivery available.
 - Retain the People password reset form and add confirmed Caddy installation through setup on Windows, macOS and apt-based Linux.

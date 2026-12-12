@@ -751,12 +751,16 @@
 }
 
 .ocfp-event-badges {
+  min-width: 0;
+  flex-wrap: wrap;
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
 
 .ocfp-event-meta {
+  min-width: 0;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -785,6 +789,8 @@
 }
 
 .ocfp-owner-dots {
+  min-width: 0;
+  flex-wrap: wrap;
   display: inline-flex;
   gap: 3px;
 }
@@ -1184,6 +1190,8 @@
   }
 
   .ocfp-event-meta {
+  min-width: 0;
+  flex-wrap: wrap;
     font-size: 11.5px;
   }
 }

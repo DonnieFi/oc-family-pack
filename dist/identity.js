@@ -27,16 +27,15 @@ export function googleEventId(event) {
     const bare = event.id.startsWith(prefix) ? event.id.slice(prefix.length) : event.id;
     return bare;
 }
-function providerKey(event) {
+function providerKey(event, recurring) {
     // iCal UID is the provider's shared identity. A recurring series id is local to
     // one calendar, so it distinguishes occurrences only together with that UID.
     // Without a UID, copies fall through to the title window.
     const uid = clip(event.google?.iCalUID);
     if (!uid)
         return undefined;
-    const series = clip(event.google?.recurringEventId);
     const occurrence = clip(event.google?.originalStart);
-    return series || occurrence ? `uid:${uid}|${occurrence ?? event.start}` : `uid:${uid}`;
+    return recurring.has(uid) ? `uid:${uid}|${occurrence ?? event.start}` : `uid:${uid}`;
 }
 function freshId(sources, used) {
     const body = sources.map((source) => `${source.calendarKey}/${source.eventId}`).sort().join("\n");
@@ -56,10 +55,17 @@ function sameSource(left, right) {
  * time edit and applies manual merge and split. Sources absent from `events`
  * stay in the book and are not projected.
  */
-export function reconcile(events, book = EMPTY_BOOK) {
+export function reconcile(events, book = EMPTY_BOOK, parents) {
+    // A copied occurrence may lack series fields even when another source has them.
+    const recurring = new Set();
+    for (const { google } of events) {
+        const uid = clip(google?.iCalUID);
+        if (uid && (google?.originalStart || google?.recurringEventId))
+            recurring.add(uid);
+    }
     const copies = events.map((event, index) => {
         const eventId = googleEventId(event);
-        const provider = providerKey(event);
+        const provider = providerKey(event, recurring);
         const iCalUid = clip(event.google?.iCalUID);
         const seriesId = clip(event.google?.recurringEventId);
         const occurrence = clip(event.google?.originalStart);
@@ -68,7 +74,7 @@ export function reconcile(events, book = EMPTY_BOOK) {
             event,
             eventId,
             sourceKey: sourceKey(event.calendarKey, eventId),
-            titleKey: `${event.allDay ? "day" : "time"}:${normalTitle(event.title)}`,
+            titleKey: `${event.allDay ? "day" : "time"}:${normalTitle(event.title).replace(/[‐‑‒–—−]/gu, "-").replace(/[‘’]/gu, "'")}`,
             startMs: event.allDay ? Date.parse(`${event.start}T00:00:00Z`) : Date.parse(event.start),
             ...(provider ? { providerKey: provider } : {}),
             ...(iCalUid ? { iCalUid } : {}),
@@ -108,6 +114,8 @@ export function reconcile(events, book = EMPTY_BOOK) {
         }
     }
     const blocks = (left, right) => {
+        if (!splitPairs.size)
+            return false;
         const a = find(left);
         const b = find(right);
         if (a === b)
@@ -151,22 +159,65 @@ export function reconcile(events, book = EMPTY_BOOK) {
         list.push(copy);
         byStored.set(previous.fpId, list);
     }
-    for (const group of byStored.values())
-        unionAll(group);
+    const venue = (copy) => normalTitle(copy.event.location ?? "");
+    const consistent = (values) => new Set(values.filter(Boolean)).size <= 1;
+    // A remembered match is weaker than fresh evidence. Manual decisions were applied first.
+    for (const group of byStored.values()) {
+        if (consistent(group.map(c => c.providerKey ?? "")) && consistent(group.map(venue)) &&
+            consistent(group.map(c => c.event.start.slice(0, 10))) &&
+            !group.some(c => parents?.has(c.event.calendarKey)))
+            unionAll(group);
+    }
+    // Independent entries have unrelated provider IDs. Require a unique, exact
+    // appointment on two different parents' personal calendars. Never join series.
+    if (parents?.size) {
+        const locations = new Map();
+        const appointments = new Map();
+        for (const copy of copies) {
+            const root = find(copy.index);
+            const linked = locations.get(root) ?? [];
+            linked.push(venue(copy));
+            locations.set(root, linked);
+            const { event } = copy;
+            if (!parents.has(event.calendarKey) || event.allDay || copy.seriesId || copy.occurrence ||
+                !event.title.trim() || event.title === "(No title)" || !(Date.parse(event.end) > copy.startMs))
+                continue;
+            const key = JSON.stringify([copy.titleKey, copy.startMs, Date.parse(event.end)]);
+            const bucket = appointments.get(key) ?? [];
+            bucket.push(copy);
+            appointments.set(key, bucket);
+        }
+        for (const bucket of appointments.values()) {
+            if (bucket.length !== 2)
+                continue;
+            const [a, b] = bucket;
+            if (parents.get(a.event.calendarKey) !== parents.get(b.event.calendarKey) &&
+                consistent(bucket.flatMap(c => locations.get(find(c.index)) ?? [])))
+                unionAll(bucket);
+        }
+    }
     const opens = [];
     const timedOrder = (left, right) => (Number.isFinite(left.startMs) ? left.startMs : Number.POSITIVE_INFINITY) - (Number.isFinite(right.startMs) ? right.startMs : Number.POSITIVE_INFINITY) ||
         left.event.calendarKey.localeCompare(right.event.calendarKey) ||
         left.event.id.localeCompare(right.event.id);
-    for (const copy of [...copies].sort((a, b) => Number(Boolean(b.providerKey)) - Number(Boolean(a.providerKey)) || timedOrder(a, b))) {
+    // Index complete groups before attaching imports. A later member of a group
+    // can supply a venue or calendar that rules out an otherwise plausible match.
+    const linked = new Set();
+    for (const copy of copies) {
         const root = find(copy.index);
-        const existing = opens.find((open) => find(open.anchor) === root);
-        if (existing) {
-            existing.calendarKeys.add(copy.event.calendarKey);
-            existing.earliestStart = Math.min(existing.earliestStart, copy.startMs);
-            existing.latestStart = Math.max(existing.latestStart, copy.startMs);
-            continue;
-        }
+        if (root !== copy.index || copy.providerKey)
+            linked.add(root);
+    }
+    const anchored = (copy) => linked.has(find(copy.index));
+    const orderedCopies = [...copies].sort((a, b) => Number(anchored(b)) - Number(anchored(a)) || timedOrder(a, b));
+    const byRoot = new Map();
+    for (const copy of orderedCopies) {
+        const root = find(copy.index);
         const within = (open) => {
+            if (parents?.has(copy.event.calendarKey) && [...open.calendarKeys].some(key => parents.has(key)))
+                return false;
+            if (venue(copy) && open.locations.size && !open.locations.has(venue(copy)))
+                return false;
             if (copy.event.allDay !== open.allDay || open.titleKey !== copy.titleKey)
                 return false;
             if (copy.event.allDay)
@@ -175,28 +226,29 @@ export function reconcile(events, book = EMPTY_BOOK) {
                 return false;
             return Math.max(copy.startMs, open.latestStart) - Math.min(copy.startMs, open.earliestStart) <= MERGE_WINDOW_MS;
         };
-        // A copy that already has provider identity was matched above. Similarity
-        // only attaches an imported copy that has none, and only to one candidate.
-        const matches = copy.providerKey
-            ? []
-            : opens.filter((open) => within(open) && !open.calendarKeys.has(copy.event.calendarKey) && !blocks(open.anchor, copy.index));
-        if (matches.length === 1) {
-            const open = matches[0];
+        const matches = anchored(copy) ? [] : opens.filter(open => within(open) && !open.calendarKeys.has(copy.event.calendarKey) && !blocks(open.anchor, copy.index));
+        const open = byRoot.get(root) ?? (matches.length === 1 ? matches[0] : undefined);
+        if (open) {
             union(open.anchor, copy.index);
+            if (venue(copy))
+                open.locations.add(venue(copy));
             open.calendarKeys.add(copy.event.calendarKey);
             open.earliestStart = Math.min(open.earliestStart, copy.startMs);
             open.latestStart = Math.max(open.latestStart, copy.startMs);
             continue;
         }
-        opens.push({
+        const candidate = {
             anchor: copy.index,
             earliestStart: copy.startMs,
             latestStart: copy.startMs,
             earliestDate: copy.event.start,
             allDay: copy.event.allDay,
             titleKey: copy.titleKey,
+            locations: new Set([venue(copy)].filter(Boolean)),
             calendarKeys: new Set([copy.event.calendarKey]),
-        });
+        };
+        byRoot.set(root, candidate);
+        opens.push(candidate);
     }
     const components = new Map();
     for (const copy of copies) {
@@ -289,9 +341,15 @@ export function memoryOf(store) {
     };
 }
 /** Reads the durable book when `memory` is open, groups the copies, and stores new bindings. */
-export async function dedupEvents(events, memory) {
+export async function dedupEvents(events, memory, calendars = [], members = []) {
     const book = memory ? await memory.identityBook() : EMPTY_BOOK;
-    const result = reconcile(events, book);
+    const parents = new Map();
+    for (const { key, kind, owners } of calendars) {
+        if (kind === "personal" && owners.length === 1 && members.some(m => m.id === owners[0] && m.role === "parent")) {
+            parents.set(key, owners[0]);
+        }
+    }
+    const result = reconcile(events, book, parents);
     if (memory && result.patch.dirty)
         await memory.rememberIdentity(result.patch);
     return result;

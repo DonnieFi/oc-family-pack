@@ -553,3 +553,14 @@ test("an expired entry is dropped even when that range is not read again", async
   assert.equal(calendarCacheSize(), 1);
   clearCalendarCache();
 });
+
+test("a cached provider event follows the current source key after calendar reordering", async () => {
+  const config = familyConfig("/fake/reorder", [{id:"demo-school", label:"School"}]);
+  const run: RunGog = async () => ({ stdout: JSON.stringify([{ id:"class", summary:"Math", start:{date:"2026-09-30"} }]) });
+  for (const key of ["c0","c1"]) {
+    const result = await readGogCalendars({...config, calendars:[{...config.calendars[0]!, key}]},week,run);
+    assert.equal(result.status,"ok");
+    if (result.status === "ok") assert.equal(result.data[0]?.id, key + "/class");
+  }
+  clearCalendarCache("demo-school");
+});

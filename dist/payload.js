@@ -1,10 +1,10 @@
-import { narrowedAudience } from "./audience.js";
+import { eventPeople, inAudience } from "./audience.js";
 import { readGogCalendars } from "./calendar-gog.js";
 import { ConfigError } from "./config.js";
 import { MAX_WEEK_EVENTS } from "./contract.js";
 import { DEMO_CALENDARS, DEMO_MEMBERS, demoEvents } from "./demo.js";
 import { dedupEvents, memoryOf } from "./identity.js";
-import { eventParticipants, extraParticipantIds } from "./participants.js";
+import { eventParticipants } from "./participants.js";
 import { mergeGroup } from "./merge.js";
 import { memberForViewer, visibleCalendarIds } from "./visibility.js";
 import { publicMemberId, resolveMembers } from "./person.js";
@@ -100,21 +100,19 @@ export async function buildWeekPayload(config, requestedStart, now, readWeather,
     const visibleKeys = new Set(shown.map((entry) => entry.key));
     const calendarsByKey = new Map(calendars.map((calendar) => [calendar.key, calendar]));
     const merged = read.status === "ok" || namedHidden.length > 0
-        ? await dedupEvents([...(read.status === "ok" ? read.data : []), ...namedHidden], memoryOf(identity?.()))
+        ? await dedupEvents([...(read.status === "ok" ? read.data : []), ...namedHidden].filter(e => inAudience(e, calendarsByKey, members, config, kid?.id)), memoryOf(identity?.()), calendars, members)
         : undefined;
     const project = (group) => {
         const publicCopies = group.copies.filter((copy) => visibleKeys.has(copy.calendarKey));
         const copies = publicCopies.length > 0 ? publicCopies : group.copies;
         const event = toWire(mergeGroup(copies));
-        const audienceIds = narrowedAudience(event, calendarsByKey, members, config.audienceRules);
+        const { participantIds, audienceIds } = eventPeople(group.copies, calendarsByKey, members, config, copies);
         if (publicCopies.length === 0) {
             event.id = group.fpId;
             event.calendarKey = "";
             delete event.calendarKeys;
             delete event.htmlLink;
         }
-        const ownerIds = [...new Set(copies.flatMap((copy) => calendars.find((calendar) => calendar.key === copy.calendarKey)?.owners ?? []))];
-        const participantIds = extraParticipantIds(group.copies, ownerIds, members, config.participantOverrides);
         return {
             ...event,
             fpId: group.fpId,
@@ -122,11 +120,10 @@ export async function buildWeekPayload(config, requestedStart, now, readWeather,
             ...(audienceIds !== undefined ? { audienceIds: audienceIds.map(publicMemberId) } : {}),
         };
     };
-    const keep = (event) => kid === undefined || event.audienceIds === undefined || event.audienceIds.includes(publicMemberId(kid.id));
     const calendar = read.status === "ok" && merged
-        ? { ...read, data: merged.groups.map(project).filter(keep) }
+        ? { ...read, data: merged.groups.map(project) }
         : namedHidden.length > 0 && merged
-            ? { status: "ok", data: merged.groups.map(project).filter(keep), warnings: [] }
+            ? { status: "ok", data: merged.groups.map(project), warnings: [] }
             : read;
     return fitWeek({
         mode: config.demo ? "demo" : "live",

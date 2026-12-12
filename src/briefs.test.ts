@@ -270,3 +270,21 @@ test("school-off mode (showSchool: false) omits school events from daily briefs 
   assert.equal(text.includes("Red Dress Day"), false);
   assert.equal(text.includes("Dentist"), true);
 });
+
+test("a dual-parent appointment appears once in the brief with the named child", async () => {
+  const calendars = ["alex","sam"].map((id,i) => ({
+    key: "c"+i, id, label: id, kind: "personal" as const, owners: [id],
+  }));
+  const {deps, calls} = rig(await freshStore(), () => SENT, {
+    config: {...CONFIG, calendars},
+    readCalendars: async () => ({status:"ok", warnings:[], data:calendars.map(({key}) => ({
+      id:key+"/visit", calendarKey:key, title:"Riley dentist", allDay:false,
+      start:"2026-10-13T15:00:00Z", end:"2026-10-13T16:00:00Z",
+      google:{eventId:"visit", iCalUID:key},
+    }))}),
+  });
+  await briefTick(deps, at("2026-10-13",7));
+  const text = JSON.stringify(calls[0]?.messages);
+  assert.equal(text.match(/Riley dentist/g)?.length, 1);
+  assert.match(text,/Alex, Sam, Riley/);
+});

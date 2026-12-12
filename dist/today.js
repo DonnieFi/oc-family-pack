@@ -1,11 +1,11 @@
-import { narrowedAudience } from "./audience.js";
+import { eventPeople, inAudience } from "./audience.js";
 import { classifyEvent } from "./classify.js";
 import { MAX_WEEK_EVENTS } from "./contract.js";
 import { DEMO_CALENDARS, DEMO_MEMBERS, demoEvents } from "./demo.js";
 import { buildHighlightLines } from "./highlights.js";
 import { dedupEvents, memoryOf } from "./identity.js";
 import { mergeGroup } from "./merge.js";
-import { eventParticipants, extraParticipantIds } from "./participants.js";
+import { eventParticipants } from "./participants.js";
 import { readEvents } from "./schedule.js";
 import { memberForViewer, visibleCalendarIds } from "./visibility.js";
 import { publicMemberId } from "./person.js";
@@ -85,15 +85,12 @@ export async function buildToday(config, caller, now, deps = {}) {
     }
     const scored = [];
     const exceptions = [];
-    const deduped = await dedupEvents(read, memoryOf(deps.identity?.()));
-    const rosterOrder = new Map(members.map((member, index) => [member.id, index]));
+    const child = viewerMember?.role === "kid" && caller.viewer.kind !== "owner" ? viewerMember.id : undefined;
+    const deduped = await dedupEvents(read.filter(e => inAudience(e, byKey, members, config, child)), memoryOf(deps.identity?.()), calendars, members);
     for (const group of deduped.groups) {
         const publicCopies = group.copies.filter((copy) => visibleKeys.has(copy.calendarKey));
         const used = publicCopies.length > 0 ? publicCopies : group.copies;
         const event = mergeGroup(used);
-        const audienceIds = narrowedAudience(event, byKey, members, config.audienceRules);
-        if (viewerMember?.role === "kid" && caller.viewer.kind !== "owner" && audienceIds !== undefined && !audienceIds.includes(viewerMember.id))
-            continue;
         const calendar = byKey.get(event.calendarKey);
         if (!calendar)
             continue;
@@ -108,10 +105,7 @@ export async function buildToday(config, caller, now, deps = {}) {
         });
         if (!overlapsToday(event, today, timezone) || classifyEvent(classifyInput(event, calendar.kind)).routine)
             continue;
-        const ownerIdsForGroup = [...new Set(used.flatMap((copy) => byKey.get(copy.calendarKey)?.owners ?? []))]
-            .filter((id) => rosterOrder.has(id))
-            .sort((a, b) => (rosterOrder.get(a) ?? 0) - (rosterOrder.get(b) ?? 0));
-        const participantIds = extraParticipantIds(group.copies, ownerIdsForGroup, members, config.participantOverrides);
+        const { ownerIds, participantIds } = eventPeople(group.copies, byKey, members, config, used);
         exceptions.push({
             id: publicCopies.length === 0 ? group.fpId : event.id,
             fpId: group.fpId,
@@ -121,7 +115,7 @@ export async function buildToday(config, caller, now, deps = {}) {
             allDay: event.allDay,
             ...(event.location === undefined ? {} : { location: event.location }),
             calendarKey: publicCopies.length === 0 ? "" : event.calendarKey,
-            ownerIds: ownerIdsForGroup.map(publicMemberId),
+            ownerIds: ownerIds.map(publicMemberId),
             ...(participantIds.length > 0 ? { participantIds: participantIds.map(publicMemberId) } : {}),
         });
     }

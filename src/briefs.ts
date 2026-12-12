@@ -1,3 +1,4 @@
+import { eventPeople } from "./audience.ts";
 import { deliveryRow, pollDelivery, type Deliver } from "./delivery.ts";
 import type { RunGog } from "./calendar-gog.ts";
 import { dailyEmbed, longDay, weeklyEmbed, type BriefEvent } from "./brief.ts";
@@ -5,7 +6,6 @@ import { DEMO_CALENDARS, DEMO_MEMBERS } from "./demo.ts";
 import { type DiscordMessage } from "./discord-delivery.ts";
 import type { Collection } from "./garbage.ts";
 import { dedupEvents, memoryOf } from "./identity.ts";
-import { extraParticipantIds } from "./participants.ts";
 import { mergeGroup } from "./merge.ts";
 import { readEvents, type ReadEvent } from "./schedule.ts";
 import type { DeliveryKind, DeliveryStatus, FamilyStore } from "./store.ts";
@@ -66,20 +66,14 @@ async function briefEvents(deps: BriefDeps, start: string, end: string): Promise
   const read = await (deps.readCalendars ?? ((cfg, range) => readEvents(cfg, calendars, range)))(config, span);
   if (read.status !== "ok") return undefined;
   const byKey = new Map(calendars.map((calendar) => [calendar.key, calendar]));
-  const order = new Map(members.map((member, index) => [member.id, index]));
   const names = new Map(members.map((member) => [member.id, member.displayName]));
-  const deduped = await dedupEvents(read.data.filter((event) => byKey.has(event.calendarKey)), memoryOf(deps.store()));
+  const deduped = await dedupEvents(read.data.filter((event) => byKey.has(event.calendarKey)), memoryOf(deps.store()), calendars, members);
   return deduped.groups.map((group) => {
     const event = mergeGroup(group.copies);
     const calendar = byKey.get(event.calendarKey)!;
-    const ownerIds = [...new Set(group.copies.flatMap((copy) => byKey.get(copy.calendarKey)!.owners))]
-      .filter((id) => names.has(id))
-      .sort((a, b) => order.get(a)! - order.get(b)!);
-    const owners = ownerIds.map((id) => names.get(id)!);
-    const participants = extraParticipantIds(group.copies, ownerIds, members, config.participantOverrides).flatMap((id) => {
-      const name = names.get(id);
-      return name ? [name] : [];
-    });
+    const { ownerIds, participantIds } = eventPeople(group.copies, byKey, members, config);
+    const owners = ownerIds.map(id => names.get(id)!);
+    const participants = participantIds.map(id => names.get(id)!);
     return {
       title: event.title,
       start: event.start,

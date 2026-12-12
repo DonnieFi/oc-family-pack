@@ -897,6 +897,23 @@ describe("family page", { concurrency: 1 }, () => {
     assert.ok(page.container.querySelector("[data-event-id='e-family']"));
   });
 
+  test("a school restriction applies to labels, the dialog and the sibling filter", async () => {
+    const payload = week();
+    payload.calendars[0] = { key:"c0", label:"School", kind:"school", ownerIds:["alex","sam"] };
+    assert.ok(payload.calendar.status === "ok");
+    Object.assign(payload.calendar.data[0]!, {title:"Field trip", audienceIds:["sam"]});
+    const page = mountPage({ result: payload });
+    await flush();
+    const card = page.container.querySelector<HTMLElement>("[data-event-id='e-alex']");
+    assert.ok(card);
+    assert.equal(card.querySelectorAll(".ocfp-owner-dot").length, 1);
+    assert.doesNotMatch(card.getAttribute("aria-label") ?? "", /Alex/);
+    card.click();
+    assert.equal(page.dialogs[0]?.content.querySelector(".ocfp-who-list")?.textContent, "Sam");
+    page.container.querySelector<HTMLElement>("[data-member='alex']")?.click();
+    assert.equal(page.container.querySelector("[data-event-id='e-alex']"), null);
+  });
+
   test("a merged event is one card with every owner's dot, a neutral stripe, and any owner's chip keeps it shown", async () => {
     const payload = week();
     payload.calendars.push({ key: "c1", label: "Sam", kind: "personal", ownerIds: ["sam"] });

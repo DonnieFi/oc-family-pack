@@ -1,5 +1,5 @@
-import { hasName } from "./participants.ts";
-import type { AudienceRule, CalendarConfig, MemberConfig } from "./types.ts";
+import { eventParticipants, hasName, type NamedEvent } from "./participants.ts";
+import type { AudienceRule, CalendarConfig, MemberConfig, Config } from "./types.ts";
 
 type AudienceCalendar = Pick<CalendarConfig, "kind" | "owners">;
 type AudienceMember = Pick<MemberConfig, "id" | "cohorts">;
@@ -54,4 +54,46 @@ function peopleFor(rule: AudienceRule, owners: readonly string[], members: reado
   }
   const students = new Set(rule.students ?? []);
   return owners.filter((id) => students.has(id));
+}
+
+/** Apply school restrictions to each source before merging titles, locations or identities. */
+export function inAudience(event: AudienceEvent, calendars: ReadonlyMap<string, AudienceCalendar>,
+  members: readonly MemberConfig[], config: Config, viewer?: string, target?: string): boolean {
+  if (!viewer && !target) return true;
+  const allowed = narrowedAudience(event, calendars, members, config.audienceRules);
+  return !allowed || ((!viewer || allowed.includes(viewer)) && (!target || allowed.includes(target)));
+}
+
+/** A shared copy keeps an event visible without adding the entire household to a personal appointment. */
+export function eventPeople(copies: readonly NamedEvent[], calendars: ReadonlyMap<string, AudienceCalendar>,
+  members: readonly MemberConfig[], config: Config, visible = copies) {
+  const owners = new Set<string>();
+  const participants = new Set<string>();
+  const shared = new Set<string>();
+  let narrowed = false;
+  let hasSpecificSource = false;
+  let hasSharedSource = false;
+  for (const copy of copies) {
+    const calendar = calendars.get(copy.calendarKey);
+    if (!calendar) continue;
+    const audience = narrowedAudience(copy, calendars, members, config.audienceRules);
+    const named = eventParticipants(copy, members, config.participantOverrides).ids;
+    for (const id of named) if (!audience || audience.includes(id)) participants.add(id);
+    if (!visible.includes(copy)) continue;
+    if (calendar.kind === "shared") {
+      hasSharedSource = true;
+      for (const id of calendar.owners) shared.add(id);
+    } else {
+      hasSpecificSource = true;
+      if (audience) narrowed = true;
+      for (const id of audience ?? calendar.owners) owners.add(id);
+    }
+  }
+  if (!hasSpecificSource) {
+    for (const id of shared) owners.add(id);
+  } else if (hasSharedSource && shared.size > 0) narrowed = true;
+  const ids = members.map(member => member.id);
+  const ownerIds = ids.filter(id => owners.has(id));
+  const participantIds = ids.filter(id => participants.has(id) && !owners.has(id));
+  return { ownerIds, participantIds, audienceIds: narrowed ? ownerIds : undefined };
 }

@@ -98,6 +98,10 @@ the page or from chat.
 
 Chores are later. They are not in this version.
 
+## Why does one appointment have two parent tags?
+
+Two parents can enter the same timed appointment on their own personal calendars. Family Pack combines an unambiguous pair with matching titles, start and end times and compatible locations. Both original entries remain in Google Calendar. A title like **Riley dentist** adds Riley as a participant. A place name like **Meeting at Jordan Park** does not add Jordan. Use a participant override to correct a particular source event.
+
 ## Who can see the Family page?
 
 Anyone signed in with `operator.read` — or a session-only Multiplayer role with
@@ -114,7 +118,7 @@ even parents should not see does not belong in the config. A kid who is signed i
 classes on school calendars they own. Pressing a chip does not grant that.
 
 An appointment on someone else's calendar is also shown to a household member
-when the title or an attendee names them. The calendar itself stays hidden,
+when a clear title such as **Riley dentist** names them or a calendar invitation matches their email. A private appointment can then show its title, time and location. The calendar itself stays hidden,
 and the event is not copied or turned into an invitation. A name that matches
 two people is left unset until the config confirms one of them.
 

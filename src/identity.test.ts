@@ -159,3 +159,66 @@ test("an imported copy merges on either side of its provider copy's start", () =
     ]).groups.length, 1);
   }
 });
+
+test("conflicting places and later provider evidence undo weak matches", () => {
+  const a = event("a","c0","Visit",at);
+  const b = event("b","c1","Visit",at);
+  const { sources, legacy } = reconcile([a,b]).patch;
+  const book = { sources, legacy, overrides: [] };
+  for (const memory of [undefined, book]) {
+    assert.equal(reconcile([{...a,location:"North"}, {...b,location:"South"}], memory).groups.length, 2);
+    assert.equal(reconcile([{...a,google:{iCalUID:"a"}}, {...b,google:{iCalUID:"b"}}], memory).groups.length, 2);
+  }
+  assert.equal(reconcile([{...a,title:"Visit – clinic"}, {...b,title:"Visit - clinic"}]).groups.length, 1);
+});
+
+test("separately entered parent appointments combine only when the pairing is unambiguous", () => {
+  const parents = new Map([["c0","alex"], ["c1","sam"]]);
+  const a = event("a","c0","Check-up",at,{iCalUID:"one"});
+  const b = event("b","c1","Check–up",at,{iCalUID:"two"});
+  const both = reconcile([a,b], undefined, parents);
+  assert.deepEqual(both.groups.map(g=>g.copies.map(c=>c.calendarKey)), [["c0","c1"]]);
+  const book = {sources:both.patch.sources, legacy:both.patch.legacy, overrides:[]};
+  assert.equal(reconcile([a,{...b,start:later(5)}],book,parents).groups.length,2);
+  assert.equal(reconcile([a,{...b,end:later(90)}],undefined,parents).groups.length,2);
+  assert.equal(reconcile([a,b,event("c","c0","Check-up",at,{iCalUID:"three"})], undefined,parents).groups.length,3);
+  assert.equal(reconcile([a,b],{...book, overrides:[{kind:"split",sources:book.sources}]},parents).groups.length,2);
+});
+
+test("a recurring copy missing series metadata matches only its own time slot", () => {
+  const group = reconcile([
+    event("a","c0","Class",at,{iCalUID:"weekly",originalStart:at}),
+    event("b","c1","Class",at,{iCalUID:"weekly"}),
+    event("c","c1","Class",later(1440),{iCalUID:"weekly"}),
+  ]);
+  assert.deepEqual(group.groups.map(g => g.copies.map(c => c.id)), [["c0/a","c1/b"],["c1/c"]]);
+});
+
+test("a missing UID never bypasses the stricter parent checks", () => {
+  const parents = new Map([["c0","alex"], ["c1","sam"]]);
+  const a = event("a","c0","Visit",at);
+  const b = event("b","c1","Visit",at);
+  assert.equal(reconcile([a,b], undefined, parents).groups.length, 1);
+  assert.equal(reconcile([a,{...b,end:later(90)}],undefined,parents).groups.length,2);
+  assert.equal(reconcile([a,b,{...b,id:"c1/c"}],undefined,parents).groups.length,3);
+});
+
+test("a shared copy supplies the missing venue before comparing parent appointments", () => {
+  const parents = new Map([["c0","alex"], ["c1","sam"]]);
+  const a = event("a","c0","Visit",at,{iCalUID:"home"});
+  const b = event("b","c1","Visit",at,{iCalUID:"other"},{location:"South"});
+  const shared = event("s","c2","Visit",at,{iCalUID:"home"},{location:"North"});
+  assert.equal(reconcile([a,b,shared],undefined,parents).groups.length,2);
+});
+
+test("an import cannot bridge incompatible venues before both parent copies have been visited", () => {
+  const parents = new Map([["c0","alex"], ["c2","sam"]]);
+  const copies = [
+    event("a","c0","Visit",at),
+    event("s","c1","Visit",at,{}, {location:"South"}),
+    event("b","c2","Visit",at,{}, {location:"North"}),
+  ];
+  for (const order of [copies,[...copies].reverse()]) {
+    assert.equal(reconcile(order,undefined,parents).groups.length,2);
+  }
+});

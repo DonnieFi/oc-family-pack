@@ -11,9 +11,9 @@ import type { MemberConfig, ParticipantOverride } from "./types.ts";
  * belongs to two people names nobody until a stored confirm picks one of them.
  * A stored reject removes a title or attendee match.
  */
-export type AttendeeName = { email?: string; name?: string };
+export type AttendeeName = { email?: string; name?: string; declined?: boolean };
 
-type NamedEvent = {
+export type NamedEvent = {
   title: string;
   calendarKey: string;
   id: string;
@@ -40,6 +40,15 @@ function escapeRegExp(value: string): string {
 /** True when `token` is a whole Unicode word in `title`. */
 export function hasName(title: string, token: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(token)}(?![\\p{L}\\p{N}])`, "iu").test(title);
+}
+
+/** A leading name or explicit "for Name" is stronger than a word inside a venue. */
+function titleNames(title: string, token: string): boolean {
+  const name = escapeRegExp(token);
+  const text = title.trim();
+  if (new RegExp("\\bfor\\s+" + name + "\\s*$", "iu").test(text)) return true;
+  const match = new RegExp("^" + name + "(?:['’]s)?(?:\\s*[:–—]\\s*|\\s*-\\s+|\\s+)", "iu").exec(text);
+  return !!match && !/^(park|school|street|road|avenue|centre|center|plaza|hall|station|stadium|arena|lake|bridge)\b/iu.test(text.slice(match[0].length));
 }
 
 /** The provider event id: Google's id when the read kept it, otherwise the wire id's tail. */
@@ -80,18 +89,19 @@ export function eventParticipants(
     ids.add(owners[0]!);
   };
   for (const token of [...tokenOwners.keys()].sort((left, right) => right.length - left.length)) {
-    if (hasName(event.title, token)) consider(token);
+    if (!titleNames(event.title, token)) continue;
+    consider(token);
+    break; // The longest matching name wins over a sibling’s first name.
   }
+  const declined = new Set<string>();
   for (const attendee of event.google?.attendees ?? []) {
     const email = attendee.email?.trim().toLowerCase();
-    if (email) {
-      const matched = members.filter((member) => member.email === email && member.role !== "guest");
-      if (matched.length === 1) ids.add(matched[0]!.id);
-      else if (matched.length > 1) ambiguous.add(email);
-    }
-    const name = attendee.name?.trim().toLowerCase();
-    if (name) consider(name);
+    if (!email) continue;
+    const matched = members.filter(member => member.role !== "guest" && member.email?.toLowerCase() === email);
+    if (matched.length === 1) (attendee.declined ? declined : ids).add(matched[0]!.id);
+    else if (matched.length > 1) ambiguous.add(email);
   }
+  for (const id of declined) ids.delete(id);
   const eventId = sourceEventId(event);
   for (const override of overrides) {
     if (override.calendarKey !== event.calendarKey || override.eventId !== eventId) continue;
@@ -102,19 +112,4 @@ export function eventParticipants(
     ids: members.map((member) => member.id).filter((id) => ids.has(id)),
     ambiguous: [...ambiguous],
   };
-}
-
-/** Participant ids across copies, in roster order, excluding people who already own a projected calendar. */
-export function extraParticipantIds(
-  copies: readonly NamedEvent[],
-  ownerIds: readonly string[],
-  members: readonly MemberConfig[],
-  overrides: readonly ParticipantOverride[] | undefined,
-): string[] {
-  const ids = new Set<string>();
-  for (const copy of copies) {
-    for (const id of eventParticipants(copy, members, overrides ?? []).ids) ids.add(id);
-  }
-  const owners = new Set(ownerIds);
-  return members.map((member) => member.id).filter((id) => ids.has(id) && !owners.has(id));
 }

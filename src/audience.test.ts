@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { narrowedAudience, ruleShadows } from "./audience.ts";
+import { eventPeople, narrowedAudience, ruleShadows } from "./audience.ts";
 import { ConfigError, parseConfig } from "./config.ts";
 import { buildWeekPayload } from "./payload.ts";
 import { buildSchedule } from "./schedule.ts";
@@ -105,6 +105,14 @@ test("two students on one school calendar see different classes", async () => {
     assert.equal(jordan.includes("No school"), true);
     assert.equal(jordan.includes("Mathematics"), false);
     const parent = await buildSchedule(config, { start: "2026-10-14" }, { viewer: { kind: "owner" } }, now);
+    const sibling = await buildSchedule(config, { start: "2026-10-14", member: "jordan" },
+      { viewer: { kind: "member", id: "riley" } }, now);
+    assert.doesNotMatch(JSON.stringify(sibling), /Choir/);
+    for (const [query, expected] of [["Choir","Jordan"],["Mathematics","Riley"]] as const) {
+      const result = await buildSchedule(config, { start:"2026-10-14", days:1, query }, {viewer:{kind:"owner"}}, now);
+      assert.ok("sections" in result);
+      assert.deepEqual(result.sections.flatMap(section => section.items.map(item => item.owners)), [[expected]]);
+    }
     const parentText = JSON.stringify(parent);
     assert.equal(parentText.includes("Mathematics 10"), true);
     assert.equal(parentText.includes("Choir rehearsal"), true);
@@ -131,4 +139,26 @@ test("two students on one school calendar see different classes", async () => {
  test("a scoped exception does not shadow a global fallback", () => {
   assert.equal(ruleShadows({ title: "Choir", calendar: "cjunior" }, { title: "Choir" }), false);
   assert.equal(ruleShadows({ title: "Choir" }, { title: "Choir", calendar: "cjunior" }), true);
+});
+
+test("a shared copy of a restricted school event does not tag the whole family", () => {
+  const calendars = new Map<string, CalendarConfig>([
+    ["c5", SCHOOL], ["c1", {...SCHOOL, key:"c1", kind:"shared", owners:["alex","riley","jordan"]}],
+  ]);
+  const config = parseConfig({timezone:"UTC"});
+  config.audienceRules = [{title:"Choir",audience:"student",students:["jordan"]}];
+  const copies = ["c1","c5"].map(calendarKey => ({calendarKey,id:"choir",title:"Choir"}));
+  assert.deepEqual(eventPeople(copies,calendars,MEMBERS,config), {
+    ownerIds:["jordan"], participantIds:[], audienceIds:["jordan"],
+  });
+});
+
+test("a shared-only event that names a child still belongs to the shared calendar's owners", () => {
+  const shared: CalendarConfig = { key: "c1", id: "demo-family", label: "Family", kind: "shared", owners: ["alex", "riley", "jordan"] };
+  const calendars = new Map([[shared.key, shared]]);
+  const config = parseConfig({ timezone: "UTC" });
+  const copy = { calendarKey: "c1", id: "dentist", title: "Riley dentist" };
+  assert.deepEqual(eventPeople([copy], calendars, MEMBERS, config), {
+    ownerIds: ["alex", "riley", "jordan"], participantIds: [], audienceIds: undefined,
+  });
 });
