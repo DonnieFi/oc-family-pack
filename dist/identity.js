@@ -345,7 +345,7 @@ export function memoryOf(store) {
     };
 }
 /** Reads the durable book when `memory` is open, groups the copies, and stores new bindings. */
-export async function dedupEvents(events, memory, calendars = [], members = []) {
+export async function dedupEvents(events, memory, calendars = [], members = [], display = false) {
     const book = memory ? await memory.identityBook() : EMPTY_BOOK;
     const parents = new Map();
     for (const { key, kind, owners } of calendars) {
@@ -356,5 +356,57 @@ export async function dedupEvents(events, memory, calendars = [], members = []) 
     const result = reconcile(events, book, parents);
     if (memory && result.patch.dirty)
         await memory.rememberIdentity(result.patch);
-    return result;
+    return display ? { ...result, groups: displayGroups(result.groups, book) } : result;
+}
+/** Display aliases never enter the identity book, reminders or write resolution. */
+export function agendaEvents(events, memory, calendars = [], members = []) {
+    return dedupEvents(events, memory, calendars, members, true);
+}
+// Normalize suite-first and street-first forms only when both unit and street are explicit.
+function venueKey(location = "") {
+    const value = normalTitle(location);
+    const street = /\b(\d+(-\d+)?) (\p{L}+(?: \p{L}+){0,4}?) (st|rd|ave|blvd|dr)\b/u.exec(value);
+    if (!street)
+        return value;
+    const [first, second] = street[1].split("-");
+    const unit = /\b(?:suite|unit) (\d+)\b/u.exec(value)?.[1];
+    if (!second && !unit || second && unit && first !== unit)
+        return value;
+    return JSON.stringify([second ?? first, street[3], street[4], second ? first : unit]);
+}
+function displayGroups(groups, book) {
+    const protectedIds = new Set(book.overrides.flatMap(o => o.sources.map(s => sourceKey(s.calendarKey, s.eventId))));
+    const buckets = new Map();
+    for (const group of groups) {
+        const e = group.copies[0];
+        if (group.copies.length !== 1 || e.allDay || e.google?.recurringEventId || e.google?.originalStart ||
+            protectedIds.has(sourceKey(e.calendarKey, googleEventId(e))) || !(Date.parse(e.end) > Date.parse(e.start)))
+            continue;
+        const title = normalTitle(e.title).replace(/\bdr\./gu, "dr");
+        const rehearsal = /^(?:school )?(.+ concert dress rehearsal)$/u.exec(title);
+        const doctor = /^(?:doctor )?appointment with dr (\p{L}+ \p{L}+)$/u.exec(title);
+        if (!rehearsal && !doctor)
+            continue;
+        const key = JSON.stringify([e.start, e.end, rehearsal?.[1], doctor?.[1], doctor ? venueKey(e.location) : null]);
+        const bucket = buckets.get(key) ?? [];
+        bucket.push(group);
+        buckets.set(key, bucket);
+    }
+    const replaced = new Map();
+    for (const bucket of buckets.values()) {
+        if (bucket.length !== 2)
+            continue;
+        const [one, two] = bucket;
+        const a = one.copies[0], b = two.copies[0];
+        if (a.calendarKey === b.calendarKey || normalTitle(a.title) === normalTitle(b.title))
+            continue;
+        const left = venueKey(a.location), right = venueKey(b.location);
+        if (a.title.toLowerCase().includes("appointment") && (!left || !right))
+            continue;
+        if (left && right && left !== right)
+            continue;
+        replaced.set(one, { ...one, copies: [a, b] });
+        replaced.set(two, null);
+    }
+    return groups.flatMap(g => replaced.has(g) ? replaced.get(g) ?? [] : g);
 }

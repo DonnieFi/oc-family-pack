@@ -3,7 +3,7 @@ import { classifyEvent } from "./classify.js";
 import { MAX_WEEK_EVENTS } from "./contract.js";
 import { DEMO_CALENDARS, DEMO_MEMBERS, demoEvents } from "./demo.js";
 import { buildHighlightLines } from "./highlights.js";
-import { dedupEvents, memoryOf } from "./identity.js";
+import { agendaEvents, memoryOf } from "./identity.js";
 import { mergeGroup } from "./merge.js";
 import { eventParticipants } from "./participants.js";
 import { readEvents } from "./schedule.js";
@@ -86,7 +86,7 @@ export async function buildToday(config, caller, now, deps = {}) {
     const scored = [];
     const exceptions = [];
     const child = viewerMember?.role === "kid" && caller.viewer.kind !== "owner" ? viewerMember.id : undefined;
-    const deduped = await dedupEvents(read.filter(e => inAudience(e, byKey, members, config, child)), memoryOf(deps.identity?.()), calendars, members);
+    const deduped = await agendaEvents(read.filter(e => inAudience(e, byKey, members, config, child)), memoryOf(deps.identity?.()), calendars, members);
     for (const group of deduped.groups) {
         const publicCopies = group.copies.filter((copy) => visibleKeys.has(copy.calendarKey));
         const used = publicCopies.length > 0 ? publicCopies : group.copies;

@@ -299,3 +299,31 @@ test("a dual-parent appointment appears once in the brief with the named child",
   assert.equal(text.match(/Riley dentist/g)?.length, 1);
   assert.match(text,/Alex, Sam, Riley/);
 });
+
+test("morning brief primes the calendar week and projects only today's agenda", async () => {
+  const { clearCalendarCache, readGogCalendars } = await import("./calendar-gog.ts");
+  const { resolveWeek } = await import("./week.ts");
+  clearCalendarCache();
+  const config = { ...CONFIG, calendars: [
+    { key: "c0", id: "household@example.com", label: "Home", kind: "personal" as const, owners: ["alex"] },
+  ] };
+  let reads = 0;
+  const runGog = async () => {
+    reads++;
+    return { stdout: JSON.stringify({ events: [
+      { id: "a", summary: "Museum", start: { date: "2026-10-13" }, end: { date: "2026-10-14" } },
+      { id: "b", summary: "Swimming", start: { date: "2026-10-14" }, end: { date: "2026-10-15" } },
+    ] }) };
+  };
+  const { deps, calls } = rig(await freshStore(), () => SENT, { config, runGog });
+  delete deps.readCalendars;
+  const now = at("2026-10-13", 7);
+  await briefTick(deps, now);
+  const text = JSON.stringify(calls[0]?.messages);
+  assert.match(text, /Museum/);
+  assert.doesNotMatch(text, /Swimming/);
+  const page = await readGogCalendars(config, resolveWeek(undefined, now, TZ), runGog);
+  assert.equal(page.status === "ok" && page.data.length, 2);
+  assert.equal(reads, 1);
+  clearCalendarCache();
+});

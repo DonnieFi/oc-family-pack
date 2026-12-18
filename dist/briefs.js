@@ -3,10 +3,10 @@ import { deliveryRow, pollDelivery } from "./delivery.js";
 import { dailyEmbed, longDay, weeklyEmbed } from "./brief.js";
 import { DEMO_CALENDARS, DEMO_MEMBERS } from "./demo.js";
 import {} from "./discord-delivery.js";
-import { dedupEvents, memoryOf } from "./identity.js";
+import { agendaEvents, memoryOf } from "./identity.js";
 import { mergeGroup } from "./merge.js";
 import { readEvents } from "./schedule.js";
-import { addDays, localDate, localTime } from "./week.js";
+import { addDays, localDate, localTime, resolveWeek, startOfLocalDay } from "./week.js";
 /** Bernie's 07:00 daily and Sunday 20:00 weekly (jobs/bts_registration.py:92-103, :162-173), in the household zone. */
 const DAILY_HOUR = 7;
 const WEEKLY_HOUR = 20;
@@ -38,12 +38,29 @@ async function briefEvents(deps, start, end) {
     if (calendars.length === 0 && config.showSchool === false)
         return [];
     const span = { range: { start, end, timezone: config.timezone } };
-    const read = await (deps.readCalendars ?? ((cfg, range) => readEvents(cfg, calendars, range)))(config, span);
+    const load = async () => {
+        if (deps.readCalendars)
+            return deps.readCalendars(config, span);
+        if (start !== end || config.demo || config.calendarCacheMinutes === 0)
+            return readEvents(config, calendars, span, deps.runGog);
+        const week = resolveWeek(start, Date.now(), config.timezone);
+        const snapshot = await readEvents(config, calendars, week, deps.runGog);
+        if (snapshot.status !== "ok")
+            return snapshot;
+        if (snapshot.warnings.length)
+            return readEvents(config, calendars, span, deps.runGog);
+        const from = startOfLocalDay(start, config.timezone);
+        const to = startOfLocalDay(addDays(end, 1), config.timezone);
+        return { ...snapshot, data: snapshot.data.filter(e => e.allDay
+                ? e.start <= start && e.end > start
+                : Date.parse(e.start) < to && Date.parse(e.end) > from) };
+    };
+    const read = await load();
     if (read.status !== "ok")
         return undefined;
     const byKey = new Map(calendars.map((calendar) => [calendar.key, calendar]));
     const names = new Map(members.map((member) => [member.id, member.displayName]));
-    const deduped = await dedupEvents(read.data.filter((event) => byKey.has(event.calendarKey)), memoryOf(deps.store()), calendars, members);
+    const deduped = await agendaEvents(read.data.filter((event) => byKey.has(event.calendarKey)), memoryOf(deps.store()), calendars, members);
     return deduped.groups.map((group) => {
         const event = mergeGroup(group.copies);
         const calendar = byKey.get(event.calendarKey);

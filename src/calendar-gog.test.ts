@@ -564,3 +564,22 @@ test("a cached provider event follows the current source key after calendar reor
   }
   clearCalendarCache("demo-school");
 });
+
+test("daily agenda reuses a cached week without leaking other days", async () => {
+  clearCalendarCache();
+  const config = familyConfig("/bin/gog-week", [{ id: "week@example.com", label: "Week" }]);
+  let calls = 0;
+  const run: RunGog = async () => {
+    calls++;
+    return { stdout: JSON.stringify({ events: [
+      { id: "a", summary: "Trip", start: { date: "2026-09-30" }, end: { date: "2026-10-02" } },
+      { id: "b", summary: "Later", start: { date: "2026-10-02" }, end: { date: "2026-10-03" } },
+    ] }) };
+  };
+  await readGogCalendars(config, week, run);
+  const day = { range: { ...week.range, start: "2026-10-01", end: "2026-10-01" } };
+  const result = await readGogCalendars(config, day, run);
+  assert.equal(calls, 1);
+  assert.deepEqual(result.status === "ok" && result.data.map(e => e.title), ["Trip"]);
+  clearCalendarCache();
+});

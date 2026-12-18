@@ -100,6 +100,7 @@ export async function reminderTick(deps: ReminderDeps, now: number): Promise<voi
   }
   const members = new Map(recipients.map((member) => [member.id, member]));
   const who = (event: ReminderEvent) => event.owners.map((owner) => owner.displayName);
+  const notices = new Map<string, DeliveryOutcome>();
   for (const due of dueReminders(events, now, deps.config.timezone, leads, quietOf(deps.config))) {
     const member = members.get(due.profileId);
     if (!member || modeOf(member, stored) === "off") continue;
@@ -121,8 +122,11 @@ export async function reminderTick(deps: ReminderDeps, now: number): Promise<voi
       const shared = due.event.shared;
       const message = shared
         ? reminderMessage({ ...shared, owners: [], updated: "", id: due.event.id }, Math.floor((Date.parse(shared.start) - now) / 60_000), deps.config.timezone, [], mention)
-        : { text: `${mention} — heads up!` };
-      outcome = await deps.deliver({ channel }, [message], due.key);
+        : { text: `${mention} — You have something scheduled ${due.minsUntil <= 0 ? "now" : "in " + due.minsUntil + (due.minsUntil === 1 ? " minute" : " minutes")}. Check your calendar for details.` };
+      const slot = JSON.stringify([channel, due.profileId, Date.parse(due.event.start), due.leadMinutes]);
+      const previous = shared ? undefined : notices.get(slot);
+      outcome = previous ?? await deps.deliver({ channel }, [message], due.key);
+      if (!shared) notices.set(slot, outcome);
       target = channel;
     } else {
       outcome = await deps.deliver({ member: due.profileId }, [reminderMessage(due.event, due.minsUntil, deps.config.timezone, who(due.event))], due.key);

@@ -3,7 +3,7 @@ import { readGogCalendars } from "./calendar-gog.js";
 import { classifyEvent, clockTime, usualLine } from "./classify.js";
 import { CLASSES_LINE_MAX, LOOKUP_DAYS_MAX, SCHEDULE_DAYS_MAX, SCHEDULE_ITEMS_MAX, SCHEDULE_SECTIONS, USUAL_MAX } from "./contract.js";
 import { DEMO_CALENDARS, DEMO_MEMBERS, demoEvents } from "./demo.js";
-import { dedupEvents, memoryOf } from "./identity.js";
+import { agendaEvents, memoryOf } from "./identity.js";
 import { mergeGroup, normalTitle } from "./merge.js";
 import { eventParticipants } from "./participants.js";
 import { resolveMemberReference } from "./person.js";
@@ -156,7 +156,7 @@ export async function buildSchedule(config, input, caller, now, runGog, identity
     });
     const names = new Map(members.map((entry) => [entry.id, entry.displayName]));
     const sortKey = (event) => (event.allDay ? `${event.start}T00` : new Date(Date.parse(event.start)).toISOString());
-    const deduped = await dedupEvents(copies, memoryOf(identity?.()), calendars, members);
+    const deduped = await agendaEvents(copies, memoryOf(identity?.()), calendars, members);
     const merged = deduped.groups
         .flatMap((group) => {
         const publicCopies = group.copies.filter((copy) => visibleKeys.has(copy.calendarKey));

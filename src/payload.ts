@@ -3,7 +3,7 @@ import { readGogCalendars, type GoogleEventFields } from "./calendar-gog.ts";
 import { ConfigError } from "./config.ts";
 import { MAX_WEEK_EVENTS } from "./contract.ts";
 import { DEMO_CALENDARS, DEMO_MEMBERS, demoEvents } from "./demo.ts";
-import { dedupEvents, memoryOf } from "./identity.ts";
+import { agendaEvents, memoryOf } from "./identity.ts";
 import { eventParticipants } from "./participants.ts";
 import { mergeGroup } from "./merge.ts";
 import type { CalendarConfig, CalendarRef, CalendarState, CalendarStateOf, Config, FamilyEvent, SourceState, WeatherCard, WeekPayload } from "./types.ts";
@@ -127,7 +127,7 @@ export async function buildWeekPayload(
   const calendarsByKey = new Map(calendars.map((calendar) => [calendar.key, calendar]));
   const merged =
     read.status === "ok" || namedHidden.length > 0
-      ? await dedupEvents([...(read.status === "ok" ? read.data : []), ...namedHidden].filter(e => inAudience(e, calendarsByKey, members, config, kid?.id)), memoryOf(identity?.()), calendars, members)
+      ? await agendaEvents([...(read.status === "ok" ? read.data : []), ...namedHidden].filter(e => inAudience(e, calendarsByKey, members, config, kid?.id)), memoryOf(identity?.()), calendars, members)
       : undefined;
   const project = (group: { fpId: string; copies: typeof namedHidden }) => {
     const publicCopies = group.copies.filter((copy) => visibleKeys.has(copy.calendarKey));

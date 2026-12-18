@@ -4,7 +4,7 @@ import { readGogCalendars, type GoogleEventFields, type RunGog } from "./calenda
 import { classifyEvent, clockTime, usualLine, type ClassifyInput } from "./classify.ts";
 import { CLASSES_LINE_MAX, LOOKUP_DAYS_MAX, SCHEDULE_DAYS_MAX, SCHEDULE_ITEMS_MAX, SCHEDULE_SECTIONS, USUAL_MAX } from "./contract.ts";
 import { DEMO_CALENDARS, DEMO_MEMBERS, demoEvents } from "./demo.ts";
-import { dedupEvents, memoryOf } from "./identity.ts";
+import { agendaEvents, memoryOf } from "./identity.ts";
 import { mergeGroup, normalTitle } from "./merge.ts";
 import { eventParticipants } from "./participants.ts";
 import { resolveMemberReference } from "./person.ts";
@@ -181,7 +181,7 @@ export async function buildSchedule(
   const names = new Map(members.map((entry) => [entry.id, entry.displayName]));
   const sortKey = (event: FamilyEvent) => (event.allDay ? `${event.start}T00` : new Date(Date.parse(event.start)).toISOString());
 
-  const deduped = await dedupEvents(copies, memoryOf(identity?.()), calendars, members);
+  const deduped = await agendaEvents(copies, memoryOf(identity?.()), calendars, members);
   const merged = deduped.groups
     .flatMap((group) => {
       const publicCopies = group.copies.filter((copy) => visibleKeys.has(copy.calendarKey));

@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { CALENDAR_CACHE_MINUTES, EVENT_ID_MAX, LINK_MAX, LOCATION_MAX, MESSAGE_MAX, TITLE_MAX } from "./contract.ts";
 import type { CalendarConfig, CalendarStateOf, Config, FamilyEvent } from "./types.ts";
-import { addDays, parseDate, startOfLocalDay, type Week } from "./week.ts";
+import { addDays, parseDate, resolveWeek, startOfLocalDay, type Week } from "./week.ts";
 
 const execFileAsync = promisify(execFile);
 const GOG_TIMEOUT_MS = 20_000;
@@ -342,6 +342,20 @@ async function readCalendar(
 
   if (ttlMinutes > 0) {
     sweepExpired(now);
+    // A daily consumer can use the page's complete week, including an in-flight read.
+    // Do not cache the slice: it must expire and invalidate with the original.
+    if (range.start === range.end) {
+      const week = resolveWeek(range.start, now, range.timezone).range;
+      const weekKey = calendarCacheKey(config.gogPath, calendar,
+        new Date(startOfLocalDay(week.start, range.timezone)).toISOString(),
+        new Date(startOfLocalDay(addDays(week.end, 1), range.timezone)).toISOString());
+      const full = calendarCache.get(weekKey)?.read ?? await calendarFlights.get(weekKey)?.promise;
+      if (full?.status === "ok" && !full.truncated) {
+        return { ...full, events: full.events.filter(e => e.allDay
+          ? e.start <= range.start && e.end > range.start
+          : e.start < to && e.end > from) };
+      }
+    }
     const cached = calendarCache.get(cacheKey);
     if (cached?.read.status === "ok") return cached.read;
     const existing = calendarFlights.get(cacheKey);

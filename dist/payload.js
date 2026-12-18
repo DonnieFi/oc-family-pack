@@ -3,7 +3,7 @@ import { readGogCalendars } from "./calendar-gog.js";
 import { ConfigError } from "./config.js";
 import { MAX_WEEK_EVENTS } from "./contract.js";
 import { DEMO_CALENDARS, DEMO_MEMBERS, demoEvents } from "./demo.js";
-import { dedupEvents, memoryOf } from "./identity.js";
+import { agendaEvents, memoryOf } from "./identity.js";
 import { eventParticipants } from "./participants.js";
 import { mergeGroup } from "./merge.js";
 import { memberForViewer, visibleCalendarIds } from "./visibility.js";
@@ -100,7 +100,7 @@ export async function buildWeekPayload(config, requestedStart, now, readWeather,
     const visibleKeys = new Set(shown.map((entry) => entry.key));
     const calendarsByKey = new Map(calendars.map((calendar) => [calendar.key, calendar]));
     const merged = read.status === "ok" || namedHidden.length > 0
-        ? await dedupEvents([...(read.status === "ok" ? read.data : []), ...namedHidden].filter(e => inAudience(e, calendarsByKey, members, config, kid?.id)), memoryOf(identity?.()), calendars, members)
+        ? await agendaEvents([...(read.status === "ok" ? read.data : []), ...namedHidden].filter(e => inAudience(e, calendarsByKey, members, config, kid?.id)), memoryOf(identity?.()), calendars, members)
         : undefined;
     const project = (group) => {
         const publicCopies = group.copies.filter((copy) => visibleKeys.has(copy.calendarKey));

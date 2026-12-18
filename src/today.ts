@@ -5,7 +5,7 @@ import { MAX_WEEK_EVENTS } from "./contract.ts";
 import { DEMO_CALENDARS, DEMO_MEMBERS, demoEvents } from "./demo.ts";
 import type { GarbageFeed } from "./garbage.ts";
 import { buildHighlightLines, type HighlightEvent } from "./highlights.ts";
-import { dedupEvents, memoryOf } from "./identity.ts";
+import { agendaEvents, memoryOf } from "./identity.ts";
 import { mergeGroup } from "./merge.ts";
 import { eventParticipants } from "./participants.ts";
 import { readEvents, type ScheduleCaller } from "./schedule.ts";
@@ -99,7 +99,7 @@ export async function buildToday(config: Config, caller: ScheduleCaller, now: nu
   const scored: HighlightEvent[] = [];
   const exceptions: TodayPayload["exceptions"] = [];
   const child = viewerMember?.role === "kid" && caller.viewer.kind !== "owner" ? viewerMember.id : undefined;
-  const deduped = await dedupEvents(read.filter(e => inAudience(e, byKey, members, config, child)), memoryOf(deps.identity?.()), calendars, members);
+  const deduped = await agendaEvents(read.filter(e => inAudience(e, byKey, members, config, child)), memoryOf(deps.identity?.()), calendars, members);
   for (const group of deduped.groups) {
     const publicCopies = group.copies.filter((copy) => visibleKeys.has(copy.calendarKey));
     const used = publicCopies.length > 0 ? publicCopies : group.copies;

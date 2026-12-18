@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0 — 2026-12-17
+
+- Reuse weekly schedule snapshots for daily briefs and group likely duplicate appointments and rehearsals without changing source records.
+- Combine simultaneous private channel reminders for the same recipient and include timing without exposing event details.
+
 ## 0.4.3 — 2026-12-12
 
 **Upgrading from 0.4.1 on a shared Gateway?** Set `agentId` to your household agent before upgrading. On a multi-agent host, Family chat and Discord delivery pause until you choose one.

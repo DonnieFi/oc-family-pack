@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { CALENDAR_CACHE_MINUTES, EVENT_ID_MAX, LINK_MAX, LOCATION_MAX, MESSAGE_MAX, TITLE_MAX } from "./contract.js";
-import { addDays, parseDate, startOfLocalDay } from "./week.js";
+import { addDays, parseDate, resolveWeek, startOfLocalDay } from "./week.js";
 const execFileAsync = promisify(execFile);
 const GOG_TIMEOUT_MS = 20_000;
 export const GOG_SETUP_HINT = "Run `openclaw family gog` and follow the command it prints.";
@@ -290,6 +290,18 @@ async function readCalendar(config, calendar, { range }, runGog, now = Date.now(
     const ttlMinutes = config.calendarCacheMinutes ?? CALENDAR_CACHE_MINUTES;
     if (ttlMinutes > 0) {
         sweepExpired(now);
+        // A daily consumer can use the page's complete week, including an in-flight read.
+        // Do not cache the slice: it must expire and invalidate with the original.
+        if (range.start === range.end) {
+            const week = resolveWeek(range.start, now, range.timezone).range;
+            const weekKey = calendarCacheKey(config.gogPath, calendar, new Date(startOfLocalDay(week.start, range.timezone)).toISOString(), new Date(startOfLocalDay(addDays(week.end, 1), range.timezone)).toISOString());
+            const full = calendarCache.get(weekKey)?.read ?? await calendarFlights.get(weekKey)?.promise;
+            if (full?.status === "ok" && !full.truncated) {
+                return { ...full, events: full.events.filter(e => e.allDay
+                        ? e.start <= range.start && e.end > range.start
+                        : e.start < to && e.end > from) };
+            }
+        }
         const cached = calendarCache.get(cacheKey);
         if (cached?.read.status === "ok")
             return cached.read;

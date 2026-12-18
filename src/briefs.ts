@@ -5,12 +5,12 @@ import { dailyEmbed, longDay, weeklyEmbed, type BriefEvent } from "./brief.ts";
 import { DEMO_CALENDARS, DEMO_MEMBERS } from "./demo.ts";
 import { type DiscordMessage } from "./discord-delivery.ts";
 import type { Collection } from "./garbage.ts";
-import { dedupEvents, memoryOf } from "./identity.ts";
+import { agendaEvents, memoryOf } from "./identity.ts";
 import { mergeGroup } from "./merge.ts";
 import { readEvents, type ReadEvent } from "./schedule.ts";
 import type { DeliveryKind, DeliveryStatus, FamilyStore } from "./store.ts";
 import type { CalendarStateOf, Config, WeatherCard } from "./types.ts";
-import { addDays, localDate, localTime } from "./week.ts";
+import { addDays, localDate, localTime, resolveWeek, startOfLocalDay } from "./week.ts";
 
 type Store = Pick<FamilyStore, "appendDeliveryLog" | "deliveryDone" | "deliveryStreakStart">;
 
@@ -22,6 +22,7 @@ export type BriefDeps = {
   deliver: Deliver;
   /** The chat agent's name for the daily footer. */
   agentName: () => Promise<string>;
+  runGog?: RunGog;
   readCalendars?: (config: Config, span: { range: { start: string; end: string; timezone: string } }) => Promise<CalendarStateOf<ReadEvent>>;
   readWeather: () => Promise<WeatherCard | undefined>;
   garbageTomorrow: (now: number) => Promise<Collection | undefined>;
@@ -63,11 +64,24 @@ async function briefEvents(deps: BriefDeps, start: string, end: string): Promise
   const calendars = config.showSchool === false ? configuredCalendars.filter((calendar) => calendar.kind !== "school") : configuredCalendars;
   if (calendars.length === 0 && config.showSchool === false) return [];
   const span = { range: { start, end, timezone: config.timezone } };
-  const read = await (deps.readCalendars ?? ((cfg, range) => readEvents(cfg, calendars, range)))(config, span);
+  const load = async () => {
+    if (deps.readCalendars) return deps.readCalendars(config, span);
+    if (start !== end || config.demo || config.calendarCacheMinutes === 0) return readEvents(config, calendars, span, deps.runGog);
+    const week = resolveWeek(start, Date.now(), config.timezone);
+    const snapshot = await readEvents(config, calendars, week, deps.runGog);
+    if (snapshot.status !== "ok") return snapshot;
+    if (snapshot.warnings.length) return readEvents(config, calendars, span, deps.runGog);
+    const from = startOfLocalDay(start, config.timezone);
+    const to = startOfLocalDay(addDays(end, 1), config.timezone);
+    return { ...snapshot, data: snapshot.data.filter(e => e.allDay
+      ? e.start <= start && e.end > start
+      : Date.parse(e.start) < to && Date.parse(e.end) > from) };
+  };
+  const read = await load();
   if (read.status !== "ok") return undefined;
   const byKey = new Map(calendars.map((calendar) => [calendar.key, calendar]));
   const names = new Map(members.map((member) => [member.id, member.displayName]));
-  const deduped = await dedupEvents(read.data.filter((event) => byKey.has(event.calendarKey)), memoryOf(deps.store()), calendars, members);
+  const deduped = await agendaEvents(read.data.filter((event) => byKey.has(event.calendarKey)), memoryOf(deps.store()), calendars, members);
   return deduped.groups.map((group) => {
     const event = mergeGroup(group.copies);
     const calendar = byKey.get(event.calendarKey)!;

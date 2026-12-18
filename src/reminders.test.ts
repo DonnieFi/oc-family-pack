@@ -79,7 +79,7 @@ test("one reminder per owner, and a restart does not send it again", async () =>
       [`reminder:c0/evt-1:15:${EVENT.google!.updated}:riley`, { channel: "family" }],
     ],
   );
-  assert.equal(first.calls[1]!.text, "<@555555555555555555> — heads up!");
+  assert.equal(first.calls[1]!.text, "<@555555555555555555> — You have something scheduled in 15 minutes. Check your calendar for details.");
   assert.equal(restarted.calls.length, 0);
   assert.equal(first.calls.some((call) => call.key.includes("jordan")), false);
 });
@@ -333,4 +333,15 @@ test("a confirmed participant can receive a DM for an otherwise hidden calendar"
     participantOverrides: [{ calendarKey: "c0", eventId: "evt-1", memberId: "riley", decision: "confirm" }] };
   await reminderTick(deps, Date.parse(START) - 900_000);
   assert.deepEqual(calls.map(c => c.target), [{ member: "riley" }]);
+});
+
+test("simultaneous private records share one channel notice across polls", async () => {
+  const store = await freshStore();
+  const { deps, calls } = rig(store);
+  const other = { ...EVENT, id: "evt-2", title: "Private lesson" };
+  deps.readCalendars = async () => ({ status: "ok", data: [EVENT, other], warnings: [] });
+  await reminderTick(deps, at("2026-10-14", 9.75));
+  await reminderTick(deps, at("2026-10-14", 9.76));
+  assert.equal(calls.filter(c => "channel" in c.target).length, 1);
+  assert.equal(calls.filter(c => "member" in c.target).length, 2);
 });

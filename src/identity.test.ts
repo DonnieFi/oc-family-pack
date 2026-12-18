@@ -257,3 +257,22 @@ test("Tear combines matching parent copies only when venues agree", (t) => {
     assert.equal(reconcile(pair, undefined, parentKeys).groups.length, conflict ? 2 : 1);
   });
 });
+
+test("agenda groups strong title variants only for display and preserves conflicting appointments", async () => {
+  const { agendaEvents } = await import("./identity.ts");
+  const rows = [
+    event("a","kids","School winter concert dress rehearsal",at,{iCalUID:"a"}),
+    event("b","child","Winter concert dress rehearsal",at,{iCalUID:"b"}),
+    event("c","parent","Appointment with Dr. Taylor Example",at,{iCalUID:"c"},{location:"100-123 Sample St"}),
+    event("d","kids","Doctor Appointment with Dr Taylor Example",at,{iCalUID:"d"},{location:"Example Clinic, 123 Sample St, Suite 100"}),
+    event("e","shared","Doctor Appointment with Dr Taylor Example",at,{iCalUID:"e"},{location:"Teams"}),
+  ];
+  const result = await agendaEvents(rows, undefined);
+  assert.deepEqual(result.groups.map(g => g.copies.map(e => e.id).sort()).sort(),
+    [["child/b","kids/a"],["kids/d","parent/c"],["shared/e"]]);
+  assert.equal(new Set(result.patch.sources.map(s => s.fpId)).size, 5);
+  const split: IdentityBook = {sources:[], legacy:[], overrides:[{kind:"split", sources:[
+    {calendarKey:"kids",eventId:"a"},{calendarKey:"child",eventId:"b"}
+  ]}]};
+  assert.equal((await agendaEvents(rows.slice(0,2), {identityBook:async()=>split,rememberIdentity:async()=>{}})).groups.length,2);
+});
